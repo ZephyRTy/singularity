@@ -1,0 +1,132 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Singularity Agent v0.1 — author response",
+  "$ref": "#/definitions/author",
+  "definitions": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "ids": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "$ref": "#/definitions/id" } },
+    "text": { "type": "string", "minLength": 1, "maxLength": 8192 },
+    "scalar": { "type": ["string", "integer", "boolean"], "minimum": -9007199254740991, "maximum": 9007199254740991, "maxLength": 8192 },
+    "intent": {
+      "type": "object", "additionalProperties": false, "required": ["action","args"],
+      "properties": {
+        "action": { "$ref": "#/definitions/id" },
+        "args": {
+          "type": "object", "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            "not": { "enum": ["context","approvedBy","origin","worldId","branchId","op","action","constructor","prototype"] }
+          },
+          "additionalProperties": { "$ref": "#/definitions/scalar" }
+        }
+      }
+    },
+    "plan": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind","intent"],
+          "properties": { "kind": { "const": "act" }, "intent": { "$ref": "#/definitions/intent" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": { "kind": { "const": "wait" } }
+        }
+      ]
+    },
+    "tool": {
+      "type": "object", "additionalProperties": false, "required": ["kind","name","key"],
+      "properties": {
+        "kind": { "const": "tool" },
+        "name": { "enum": ["resolve","facts","neighbors","history","modelSlice","explain"] },
+        "key": { "$ref": "#/definitions/id" },
+        "page": { "$ref": "#/definitions/id" }
+      }
+    },
+    "answer": {
+      "type": "object", "additionalProperties": false, "required": ["kind","text","recordIds"],
+      "properties": {
+        "kind": { "const": "answer" }, "text": { "$ref": "#/definitions/text" },
+        "recordIds": { "$ref": "#/definitions/ids" }
+      }
+    },
+    "clarify": {
+      "type": "object", "additionalProperties": false, "required": ["kind","question","candidates"],
+      "properties": {
+        "kind": { "const": "clarify" }, "question": { "$ref": "#/definitions/text" },
+        "candidates": { "$ref": "#/definitions/ids" }
+      }
+    },
+    "command": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op","ref","type","name"],
+          "properties": {
+            "op": { "const": "create" }, "ref": { "type": "string", "pattern": "^@[A-Za-z][A-Za-z0-9_]{0,63}$" },
+            "type": { "$ref": "#/definitions/id" }, "name": { "$ref": "#/definitions/text" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op","subject","predicate","holder"],
+          "properties": {
+            "op": { "const": "assert" }, "subject": { "$ref": "#/definitions/id" },
+            "predicate": { "$ref": "#/definitions/id" }, "value": { "$ref": "#/definitions/scalar" },
+            "target": { "$ref": "#/definitions/id" },
+            "holder": { "anyOf": [{ "type": "null" }, { "$ref": "#/definitions/id" }] }
+          },
+          "oneOf": [{ "required": ["value"] }, { "required": ["target"] }]
+        }
+      ]
+    },
+    "edit": {
+      "type": "object", "additionalProperties": false, "required": ["command","basis","evidence"],
+      "properties": {
+        "command": { "$ref": "#/definitions/command" },
+        "basis": { "enum": ["stated","inferred"] },
+        "evidence": {
+          "type": "array", "minItems": 1, "maxItems": 8,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["messageId","quote"],
+            "properties": { "messageId": { "$ref": "#/definitions/id" }, "quote": { "$ref": "#/definitions/text" } }
+          }
+        }
+      }
+    },
+    "draft": {
+      "type": "object", "additionalProperties": false, "required": ["kind","edits","assumptions"],
+      "properties": {
+        "kind": { "const": "draft" },
+        "edits": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/definitions/edit" } },
+        "assumptions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/text" } }
+      }
+    },
+    "simulation": {
+      "type": "object", "additionalProperties": false, "required": ["kind","mode","ticks","actors"],
+      "properties": {
+        "kind": { "const": "simulate" }, "mode": { "enum": ["preview","branch"] },
+        "ticks": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "actors": { "$ref": "#/definitions/ids" }, "intent": { "$ref": "#/definitions/intent" }
+      },
+      "oneOf": [
+        { "required": ["intent"], "properties": { "actors": { "maxItems": 0 } } },
+        { "properties": { "intent": false, "actors": { "minItems": 1 }, "mode": { "const": "branch" }, "ticks": { "minimum": 1 } } }
+      ]
+    },
+    "author": {
+      "oneOf": [
+        { "$ref": "#/definitions/tool" },
+        { "$ref": "#/definitions/answer" },
+        { "$ref": "#/definitions/clarify" },
+        { "$ref": "#/definitions/draft" },
+        { "$ref": "#/definitions/simulation" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind","draft","afterApproval"],
+          "properties": {
+            "kind": { "const": "draftThenSimulate" },
+            "draft": { "$ref": "#/definitions/draft" },
+            "afterApproval": { "$ref": "#/definitions/simulation" }
+          }
+        }
+      ]
+    }
+  }
+}
