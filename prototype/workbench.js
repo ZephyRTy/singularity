@@ -1,7 +1,7 @@
 const THEME_KEY = 'singularity-theme'
 export const THEME_ORDER = /** @type {const} */ (['light', 'dark', 'split'])
 export const THEME_LABELS = {
-  light: '统一浅色 · 冷灰制图',
+  light: '统一浅色 · 稿纸制图',
   dark: '统一深色 · 午夜星图',
   split: '日夜双面 · 经典对比'
 }

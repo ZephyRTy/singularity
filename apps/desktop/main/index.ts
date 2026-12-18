@@ -42,7 +42,7 @@ async function start() {
     const frame = event.senderFrame
     authorizeQuery(event.sender === contents, frame === contents.mainFrame, frame?.url, args)
     return {
-      version: app.getVersion(), packaged: app.isPackaged, mode: 'offline-preview',
+      version: app.getVersion(), packaged: app.isPackaged, mode: 'local-first',
       platform: mac ? 'darwin' : process.platform === 'win32' ? 'win32' : 'other'
     }
   })

@@ -1,0 +1,183 @@
+import { useRef } from 'react'
+import { draftEntityId, type AuthorAction, type AuthorCommand, type AuthorEdit, type WorldView } from '@singularity/contracts'
+import { managed, templateFor } from '../../../packages/templates/src'
+import './author.css'
+
+export function newDraft():AuthorAction {
+  return {kind:'author',text:'',draft:{kind:'draft',edits:[],assumptions:[]}}
+}
+
+export function withEvidence(input:AuthorAction):AuthorAction {
+  return {...input,draft:{...input.draft,edits:input.draft.edits.map(edit=>({
+    ...edit,evidence:edit.evidence.map(e=>({...e,quote:e.quote || input.text}))
+  }))}}
+}
+
+type Props = {view:WorldView, input:AuthorAction, change:(next:AuthorAction)=>void}
+
+export function DraftEditor({view,input,change}:Props) {
+  const t = templateFor(view.template)
+  const {edits} = input.draft
+  const next = useRef(0)
+  const types = Object.entries(t.model.entityTypes)
+  const predicates = Object.entries(t.model.predicates).filter(([key])=>!managed(t,key))
+  const pending = edits.flatMap(({command:c})=>c.op==='create' ? [{id:c.ref,type:c.type,name:c.name}] : [])
+  const people = [...pending,...view.nodes]
+  const options = (allowed?:string[],except?:string)=>people
+    .filter(n=>n.id!==except && (!allowed || allowed.includes(n.type)))
+    .map(n=><option key={n.id} value={n.id}>{n.name || '未命名'}{people.some(p=>p.name===n.name && p.id!==n.id) && ' · '+n.id.slice(0,9)}</option>)
+
+  function update(list:AuthorEdit[]) {
+    change({...input,draft:{...input.draft,edits:list,assumptions:list.length ? input.draft.assumptions : []}})
+  }
+  function add(command:AuthorCommand) {
+    update([...edits,{command,basis:'stated',evidence:[{messageId:'source',quote:''}]}])
+  }
+  function addEntity() {
+    let ref:string
+    do { ref = '@new'+(++next.current) } while (pending.some(p=>p.id===ref))
+    add({op:'create',ref,type:types[0]![0],name:''})
+  }
+  function assertion(key:string):AuthorCommand {
+    const spec = t.model.predicates[key]!
+    const subject = people.find(n=>spec.subject.includes(n.type))?.id ?? ''
+    const base = {op:'assert' as const,predicate:key,subject,holder:null}
+    if (spec.target) return {...base,target:people.find(n=>n.id!==subject && spec.target!.includes(n.type))?.id ?? ''}
+    return {...base,value:''}
+  }
+
+  return <section className="author-editor" aria-label="批量建档">
+    <label>设定原文
+      <textarea required rows={3} maxLength={8192} value={input.text} placeholder="粘贴设定，再逐条添加实体、属性或关系。"
+        onChange={e=>change({...input,text:e.target.value})}/>
+    </label>
+    <p className="text-muted-ms">请核对条目和原文。建档不推进时间，也不触发行动事件。</p>
+    {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
+    {edits.map((edit,i)=>{
+      const c = edit.command
+      const patch = (change:Partial<AuthorEdit>)=>update(edits.map((e,j)=>i===j ? {...e,...change} : e))
+      const set = (command:AuthorCommand)=>patch({command})
+      const spec = c.op==='assert' ? t.model.predicates[c.predicate] : undefined
+      const referenced = c.op==='create' && edits.some(({command:a})=>a.op==='assert' &&
+        (a.subject===c.ref || a.holder===c.ref || ('target' in a && a.target===c.ref)))
+      return <div className="author-line" key={i} data-edit={i}>
+        <div className="flex-between">
+          <strong>{i+1} · {c.op==='create'?'新增实体':spec?.target?'建立关系':'记录属性'}</strong>
+          <button type="button" className="btn-ms btn-ms-ghost" disabled={referenced}
+            title={referenced?'请先移除引用该实体的条目':'移除本条'} onClick={()=>update(edits.filter((_,j)=>j!==i))}>移除</button>
+        </div>
+        <div className="local-fields">
+          {c.op==='create' ? <>
+            <label>实体类型<select value={c.type} disabled={referenced} onChange={e=>set({...c,type:e.target.value})}>
+              {types.map(([key,v])=><option key={key} value={key}>{v.label}</option>)}
+            </select></label>
+            <label>名称<input required maxLength={48} value={c.name} onChange={e=>set({...c,name:e.target.value})}/></label>
+          </> : <>
+            <label>属性或关系<select value={c.predicate} onChange={e=>set(assertion(e.target.value))}>
+              {predicates.map(([key,v])=><option key={key} value={key}>{v.label}</option>)}
+            </select></label>
+            <label>主体<select required value={c.subject} onChange={e=>set('target' in c
+              ? {...c,subject:e.target.value,target:''} : {...c,subject:e.target.value})}>
+              <option value="">选择主体</option>{options(spec?.subject)}
+            </select></label>
+            {'target' in c ? <label>关系目标<select required value={c.target} onChange={e=>set({...c,target:e.target.value})}>
+              <option value="">选择目标</option>{options(spec?.target,c.subject)}
+            </select></label> : <>
+              <label>认知归属<select value={c.holder ?? ''} onChange={e=>set({...c,holder:e.target.value || null})}>
+                <option value="">客观事实</option>{options()}
+              </select></label>
+              <label>取值 {spec?.value?.unit}{spec?.value?.type==='boolean'
+                ? <select required value={String(c.value)} onChange={e=>set({...c,value:e.target.value===''?'':e.target.value==='true'})}>
+                  <option value="">请选择</option><option value="true">是</option><option value="false">否</option>
+                </select>
+                : <input type="number" min={spec?.value?.minimum} required value={String(c.value)}
+                  onChange={e=>set({...c,value:e.target.value===''?'':e.target.valueAsNumber})}/>}</label>
+            </>}
+          </>}
+          <label>依据<select value={edit.basis} onChange={e=>patch({basis:e.target.value==='stated'?'stated':'inferred'})}>
+            <option value="stated">明示</option><option value="inferred">推断</option>
+          </select></label>
+          {edit.evidence.map((item,index)=><label key={index} className="author-quote">原文摘录<input value={item.quote} maxLength={8192} placeholder="留空引用整段原文"
+            onChange={e=>patch({evidence:edit.evidence.map((ref,j)=>j===index?{...ref,quote:e.target.value}:ref)})}/></label>)}
+        </div>
+        {c.op==='create' && people.some(n=>n.id!==c.ref && c.name.trim() && n.name.trim()===c.name.trim()) &&
+          <p className="author-note">已有同名实体，将独立建档。请按编号核对引用。</p>}
+      </div>
+    })}
+    <div className="flex-row">
+      <button type="button" className="btn-ms btn-ms-ghost" disabled={edits.length>=64} onClick={addEntity}>+ 实体</button>
+      <button type="button" className="btn-ms btn-ms-ghost" disabled={edits.length>=64 || !people.length}
+        onClick={()=>add(assertion(predicates[0]![0]))}>+ 属性或关系</button>
+    </div>
+  </section>
+}
+
+export function DraftReview({view,input,confirmed,onConfirm}:{
+  view:WorldView
+  input:AuthorAction,confirmed:number[],onConfirm:(list:number[])=>void
+}) {
+  const t = templateFor(view.template)
+  const names = new Map(view.nodes.map(n=>[n.id,n.name]))
+  for (const {command:c} of input.draft.edits) if (c.op==='create') names.set(c.ref,c.name)
+  function label(id:string) {
+    const name = names.get(id)
+    return [...names.values()].filter(n=>n===name).length>1 ? name+' · '+id.slice(0,9) : name
+  }
+  function describe(c:AuthorCommand) {
+    if (c.op==='create') return '新增'+t.model.entityTypes[c.type]!.label+' · '+label(c.ref)
+    const spec = t.model.predicates[c.predicate]!
+    const value = 'target' in c ? label(c.target) : typeof c.value==='boolean' ? (c.value?'是':'否') :
+      String(c.value)+(spec.value?.unit ?? '')
+    return (c.holder ? label(c.holder)+'认为 ' : '')+label(c.subject)+' · '+spec.label+' → '+value
+  }
+  return <div className="proposal-rows">
+    <details className="evidence-fold"><summary>查看原文依据 <span>设定原文 ▾</span></summary>
+      <p className="evidence-fold-body author-source">{input.text}</p>
+    </details>
+    {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
+    {input.draft.edits.map(({basis,evidence,command:c},i)=>{
+      const inferred = basis==='inferred'
+      return <label className="proposal-row" key={i}>
+        {!inferred ? <input type="checkbox" checked disabled aria-label={'原文明示 '+(i+1)}/> :
+          <input type="checkbox" aria-label={'确认推断 '+(i+1)} checked={confirmed.includes(i)}
+          onChange={e=>onConfirm(e.target.checked?[...confirmed,i]:confirmed.filter(n=>n!==i))}/>}
+        <span className="proposal-row-main">
+          <span className="proposal-row-label">
+            {describe(c)}
+            {inferred ? <span className="badge badge-ms-inferred">推断 · 需确认</span> : <span className="sr-only">明示</span>}
+          </span>
+          {evidence.map((e,j)=>e.quote!==input.text && <span key={j} className="proposal-row-evidence">{e.quote}</span>)}
+        </span>
+      </label>
+    })}
+  </div>
+}
+
+// Walk the selected cursor, never including a future edit or a sibling branch.
+export function Evidence({view,entity}:{view:WorldView,entity:string}) {
+  const history = new Map(view.history.map((r,i)=>[r.rev,{...r,index:i}]))
+  const entries = []
+  let r = history.get(view.rev)
+  while (r) {
+    const {action,rev,index} = r
+    if (action.kind==='author') {
+      const refs = new Map(action.draft.edits.flatMap(({command:c},i)=>c.op==='create' ? [[c.ref,draftEntityId(rev,i)] as const] : []))
+      const edits = action.draft.edits.filter(({command:c})=>{
+        const ids = c.op==='create' ? [c.ref] : [c.subject,c.holder,'target' in c ? c.target : null]
+        return ids.some(id=>id && (refs.get(id) ?? id)===entity)
+      })
+      if (edits.length) entries.push(<div className="drawer-section" key={rev}>
+        <strong>建档依据 · r{index}</strong>
+        {edits.map(({command:c,basis,evidence},i)=><div key={i}>
+          <div className={basis==='inferred'?'local-delta':'text-muted-ob'}>
+            {basis==='inferred'?'已确认推断':'明示'} · {c.op==='create'?'新增'+c.name:templateFor(view.template).model.predicates[c.predicate]!.label}
+            {c.op==='assert' && c.holder && ' · 角色信念'}
+          </div>
+          {evidence.map((e,j)=><div key={j} className="author-source">{e.quote}</div>)}
+        </div>)}
+      </div>)
+    }
+    r = r.parent ? history.get(r.parent) : undefined
+  }
+  return <>{entries}</>
+}

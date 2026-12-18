@@ -1,3 +1,4 @@
+import { createAgent } from './agent'
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
 import { open, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -55,8 +56,9 @@ export function bindWorlds(win: BrowserWindow) {
       }
     }
   }
-  for (const [name, invoke] of Object.entries(api)) {
-    ipcMain.handle('worlds:' + name, async (event, ...args) => {
+  const channels = {worlds:api,agent:createAgent(win,worlds)}
+  for (const [group,methods] of Object.entries(channels)) for (const [name, invoke] of Object.entries(methods)) {
+    ipcMain.handle(group+':' + name, async (event, ...args) => {
       const frame = event.senderFrame
       authorizeQuery(event.sender === win.webContents, frame === win.webContents.mainFrame,
         frame?.url, args, invoke.length)

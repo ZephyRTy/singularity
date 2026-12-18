@@ -3,7 +3,7 @@ import { templateFor } from '../../templates/src'
 import { project } from '../../world-engine/src/settle.mjs'
 import { calculate, eventsOf, initial } from './operations'
 import { Store, type Row } from '../../storage/src/database'
-import type { Seed, Change, Revision, WorldView, Proposal, WorldAPI } from '../../contracts/src'
+import type { Approval, Seed, Change, Revision, WorldView, Proposal, WorldAPI } from '../../contracts/src'
 import * as parse from './input'
 import { check } from './input'
 
@@ -49,8 +49,13 @@ export class Worlds {
   private persist(world: string, entry: Entry, rows: Row[], seed?: Seed, imported = false) {
     const { rev, parent, branch, tick, action, at } = entry
     const source = seed ? { seed } : { type: imported ? 'import' : 'manual' }
+    const evidence = action.kind === 'author' ? {
+      ...source, text:action.text, assumptions:action.draft.assumptions,
+      edits:action.draft.edits.map(({basis,evidence})=>({basis,evidence}))
+    } : source
+    const commands = action.kind === 'author' ? action.draft.edits.map(e=>e.command) : [action]
     this.db.prepare("INSERT INTO proposal VALUES (?,?,?,?,'author',?,?,NULL)")
-      .run(world, rev, branch, parent, json(source), json([action]))
+      .run(world, rev, branch, parent, json(evidence), json(commands))
     this.db.prepare("INSERT INTO revision VALUES (?,?,?,?,'m1',?,'author',?)")
       .run(world, rev, rev, parent, tick, at)
     this.store.append(world, rev, rows)
@@ -58,10 +63,18 @@ export class Worlds {
 
   private history(world: string): Entry[] {
     const rows = this.db.prepare(`SELECT r.id rev,r.tick,r.parent_rev parent,p.branch_id branch,
-      p.commands,r.committed_at at FROM revision r JOIN proposal p ON p.world_id=r.world_id AND p.id=r.proposal_id
+      p.commands,p.source,r.committed_at at FROM revision r JOIN proposal p ON p.world_id=r.world_id AND p.id=r.proposal_id
       WHERE r.world_id=? ORDER BY r.rowid`).all(world)
-    return rows.map(r => ({ rev: String(r.rev), parent: r.parent as string | null, branch: parse.branch(r.branch),
-      tick: Number(r.tick), action: r.parent === null ? {kind:'create'} : parse.storedAction(JSON.parse(String(r.commands))[0]), at: String(r.at) }))
+    return rows.map(r => {
+      const commands = JSON.parse(String(r.commands))
+      const source = JSON.parse(String(r.source))
+      const input = source.edits ? {kind:'author',text:source.text,draft:{
+        kind:'draft',assumptions:source.assumptions,
+        edits:commands.map((command:unknown,i:number)=>({command,...source.edits[i]}))
+      }} : commands[0]
+      return {rev:String(r.rev),parent:r.parent as string|null,branch:parse.branch(r.branch),
+        tick:Number(r.tick),action:r.parent===null ? {kind:'create' as const} : parse.storedAction(input),at:String(r.at)}
+    })
   }
 
   private heads(world: string) {
@@ -107,6 +120,13 @@ export class Worlds {
     return calculate(t,this.store.active(world,rev,t.tick),action,proposal,t.tick)
   }
 
+  // Validate AI output against the bound revision without creating an approval handle.
+  validateDraft(input:Change) {
+    const change=parse.change(input)
+    check(change.action.kind==='author','E_DRAFT')
+    this.calculate(change,uuid())
+  }
+
   preview(input: Change): Proposal {
     const change = parse.change(input)
     const id = uuid()
@@ -132,8 +152,9 @@ export class Worlds {
     return result.tick
   }
 
-  accept(input: string) {
-    const id = parse.id(input)
+  accept(input: Approval) {
+    const request = typeof input==='string' ? {id:input,confirmed:[]} : parse.fields(input,['id','confirmed'])
+    const id = parse.id(request.id)
     const review = this.pending.get(id)
     if (!review) {
       // Imports preserve revision IDs, but cannot become local approval receipts.
@@ -142,7 +163,11 @@ export class Worlds {
       check(receipt, 'E_STALE')
       return this.read({ world: String(receipt.world_id), branch: parse.branch(receipt.branch_id), rev: id })
     }
-    const { world, branch } = review.change
+    const { world, branch, action } = review.change
+    const required = action.kind==='author' ? action.draft.edits.flatMap((e,i)=>e.basis==='inferred'?[i]:[]) : []
+    const confirmed = request.confirmed
+    check(Array.isArray(confirmed) && confirmed.length===required.length &&
+      required.every(i=>confirmed.includes(i)),'E_CONFIRM')
     const view = this.store.transaction(() => {
       this.apply(review.change, id, new Date().toISOString(), review.digest)
       return this.read({ world, branch })
@@ -161,7 +186,9 @@ export class Worlds {
         .get(world, first.rev)!.source)).seed)
       const source = this.db.prepare('SELECT source_id FROM lineage WHERE world_id=?').get(world)!.source_id
       const stored = this.db.prepare("SELECT spec FROM world_model WHERE world_id=? AND id='m1'").get(world)!
-      const data = { format: 2, version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
+      const format = history.some(r=>['remove','relation'].includes(r.action.kind)) ? 4 :
+        history.some(r=>r.action.kind==='author') ? 3 : 2
+      const data = { format, version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
       const archive = json({ data, sha256: hash(data) })
       check(history.length <= 1000 && Buffer.byteLength(archive) <= archiveLimit, 'E_SIZE')
       return archive
@@ -180,7 +207,7 @@ export class Worlds {
       const d = parse.fields(data, legacy ? keys : [...keys,'version'])
       const seed = legacy ? parse.storedSeed(d.seed) : parse.seed(d.seed)
       const template = templateFor(seed.template)
-      check(legacy ? seed.template === 'time-market' : d.format === 2 && d.version === template.version)
+      check(legacy ? seed.template === 'time-market' : (d.format === 2 || d.format === 3 || d.format === 4) && d.version === template.version)
       check(hash(d.model) === hash(template.model))
       const history = d.history
       check(Array.isArray(history) && history.length && history.length <= 1000)
@@ -196,6 +223,8 @@ export class Worlds {
             this.initialize(world, parse.id(d.source), seed, rev, r.at)
           } else {
             const change = parse.change({ world, branch: r.branch, rev: r.parent, action: legacy ? parse.storedAction(r.action) : r.action })
+            check(change.action.kind!=='author' || d.format===3 || d.format===4)
+            check(!['remove','relation'].includes(change.action.kind) || d.format===4)
             check(this.apply(change, rev, r.at) === r.tick)
           }
         }

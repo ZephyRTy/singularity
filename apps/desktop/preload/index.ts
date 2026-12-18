@@ -3,6 +3,14 @@ import { runtimeChannel, type DesktopAPI } from '@singularity/contracts'
 
 const desktop: DesktopAPI = {
   describe: () => ipcRenderer.invoke(runtimeChannel),
+  agent: {
+    status: () => ipcRenderer.invoke('agent:status'),
+    connect: options => ipcRenderer.invoke('agent:connect',options),
+    disconnect: () => ipcRenderer.invoke('agent:disconnect'),
+    compose: request => ipcRenderer.invoke('agent:compose',request),
+    cancel: () => ipcRenderer.invoke('agent:cancel'),
+    usage: () => ipcRenderer.invoke('agent:usage')
+  },
   worlds: {
     list: () => ipcRenderer.invoke('worlds:list'),
     create: seed => ipcRenderer.invoke('worlds:create', seed),

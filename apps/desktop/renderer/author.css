@@ -1,0 +1,19 @@
+.author-editor, .author-line { display: grid; gap: 10px; }
+.author-editor > label { display: grid; gap: 6px; font-weight: 600; }
+.author-editor textarea {
+  background: var(--ms-surface-elevated); border: 1px solid var(--ms-border-strong); border-radius: var(--r-md);
+  font-size: 14px; font-weight: 400; padding: 10px; resize: vertical; min-height: 76px; max-height: 240px;
+}
+.author-line { padding-block: 12px; border-top: 1px solid var(--ms-border); }
+.author-line .local-fields { gap: 8px 12px; }
+.author-line .btn-ms { font-size: 12px; padding: 3px 8px; }
+.author-note { color: var(--trial-light-text); font-size: 12px; }
+.author-source, .local-world .source-quote { white-space: pre-wrap; }
+.local-world .proposal-rows .source-quote { border: 0; border-radius: 0; }
+.local-world .proposal-row-label { flex-wrap: wrap; }
+.local-world .proposal-row-main { min-width: 0; }
+.local-world .local-action, .author-editor, .author-line, .author-editor textarea { min-width: 0; }
+.local-world .proposal-row { grid-template-columns: 20px minmax(0,1fr); }
+.local-world .proposal-row-main { grid-column: 2; }
+.local-world .proposal-actions { flex-wrap: wrap; }
+.local-world .proposal-sheet { overflow-wrap: anywhere; }

@@ -8,7 +8,17 @@
 
 工作台分开显示执行方式与额度来源。每次任务固定使用用户选择的连接，遇到额度或授权问题先暂停。世界文件不绑定某一厂商、模型或账号。
 
-以下为本地单人版设计。官方接口和资格依据 本次核对的官方文档，接入和发布前复核。当前尚未完成真实账户授权与推理联调。
+以下为本地单人版设计。官方接口和资格依据本次核对的官方文档，接入和发布前复核。当前尚未完成真实账户授权与推理联调。
+
+## 0.0.6 实现范围
+
+[主进程](../../apps/desktop/main/agent.ts)维护一个活动连接，窗口只能经固定 IPC 入口配置、查询、取消和发起任务。启动不自动恢复账号。本机仅保留一个持久绑定，通过 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密后原子替换用户数据目录中的 `connections.bin`。加密失败时拒绝保存。状态只返回展示所需的账号、模型、地址或 CLI 路径等信息。凭据不进入世界数据库和归档。
+
+- [Responses API](../../packages/agent/src/responses.ts) 只接受 HTTPS 或本机回环 HTTP，禁止重定向，设置 `store: false`。网关需支持非流式 Responses 完整响应。用户输入的基址是密钥接收方，保存配置时不探测接口。
+- [ChatGPT](../../packages/agent/src/chatgpt.ts) 使用[官方登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)及[套餐推理接口](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。系统浏览器授权，本机临时回环端口接收回调，校验 state、PKCE、ID Token 与 nonce。保存单个注册身份，刷新令牌后按可见模型列表请求流式推理。只接受完整的完成事件。断开时尝试撤销授权，保留注册标识供同账号重新授权。
+- [agy](../../packages/agent/src/agy.ts) 按[Headless 协议](https://antigravity.google/docs/cli/headless/)单次委托，探测 1.5.32 及以上版本、所需参数和登录状态。默认查找用户目录下的 `.local/bin`，macOS 另查 Homebrew 及 `/usr/local/bin`，Windows 另查本机 Programs 下的 Antigravity/bin。用户自行核对当前个人套餐，应用无法据登录状态判断实际扣费来源。使用独立临时工作目录、受限环境、[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)和沙箱，监测工具事件。CLI 管理自己的登录、配置及历史。断开不执行全局登出。
+
+本轮测试使用本机模拟 HTTP、模拟 CLI、模拟系统加密接口和本机 OAuth 回调，尚未验证真实账号、系统密钥库读写、远端撤销或 Windows 打包。以下章节描述首版目标，ACP 会话、多账号切换和完整运行时仍待交付。
 
 ## 1. 设置界面
 

@@ -1,3 +1,4 @@
+import { Connections } from './agent'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -8,7 +9,7 @@ import './desktop.css'
 import { LocalLibrary, LocalWorkbench, resume } from './worlds'
 import { THEME_ORDER, readStoredTheme, setAppTheme, useTheme } from './theme'
 
-import { Brand, ToolbarControls, SplitHandle } from './chrome'
+import { WorldSwitcher, ToolbarControls, SplitHandle } from './chrome'
 
 declare global {
   interface Window { singularity: DesktopAPI }
@@ -17,12 +18,7 @@ declare global {
 function Toolbar() {
   return <header className="topbar">
     <div className="topbar-left ms-scope">
-      <div className="topbar-brand-group">
-        <Brand/>
-        <button className="world-switcher-btn" id="btn-worlds" aria-haspopup="dialog">
-          <span id="active-world-name" />⌄
-        </button>
-      </div>
+      <WorldSwitcher/>
       <div className="perspective-group" id="perspective-switcher" role="group" aria-label="认知视角"/>
     </div>
     <div className="topbar-divider" />
@@ -38,30 +34,26 @@ function Toolbar() {
 
 function Manuscript({ mac }: { mac: boolean }) {
   return <section className="manuscript-pane ms-scope" aria-label="编年手稿创作区">
-    <div className="manuscript-header">
-      <div>
-        <strong id="ms-world-subtitle" />
-        <div className="text-muted-ms mono" id="ms-cursor-meta"/>
-      </div>
-      <button className="btn-ms btn-ms-ghost" onClick={() => document.getElementById('btn-worlds')?.click()}>本地世界</button>
-      <button className="btn-ms btn-ms-ghost" id="btn-new-entity-quick">+ 手动建档</button>
-    </div>
     <div className="manuscript-feed" id="manuscript-feed" role="log" aria-live="polite"/>
     <div className="manuscript-composer">
-      <div className="quick-prompts" id="quick-prompts"/>
-      <form className="composer-box" id="composer-form">
+      <div className="quick-prompts hidden" id="quick-prompts"/>
+      <form className="composer-open" id="composer-form">
         <textarea id="composer-input" className="composer-textarea" rows={2} aria-label="输入世界设定"
-          placeholder={`输入世界设定、角色行动或假设试演（${mac ? '⌘' : 'Ctrl'}+Enter 发送）…`}/>
+          placeholder={`继续书写世界设定，或假设试演（${mac ? '⌘' : 'Ctrl'}+Enter）`}/>
         <div className="composer-footer">
-          <div className="composer-modes" id="composer-modes" role="group" aria-label="创作模式">
-            <button type="button" className="composer-mode-btn active" data-mode="author">创作建档</button>
-            <button type="button" className="composer-mode-btn" data-mode="simulate">分叉试演</button>
-            <button type="button" className="composer-mode-btn" data-mode="rule">规则草案</button>
+          <div className="composer-modes-wrap">
+            <div className="composer-modes" id="composer-modes" role="group" aria-label="创作模式">
+              <button type="button" className="composer-mode-btn active" data-mode="author">续写设定</button>
+              <button type="button" className="composer-mode-btn" data-mode="simulate">假设试演</button>
+              <button type="button" className="composer-mode-btn" data-mode="rule">修订规律</button>
+            </div>
+            <button type="button" className="composer-prompt-toggle" id="btn-toggle-prompts" aria-expanded="false">· 示例 ▾</button>
           </div>
-          <div className="flex-row">
-            <span className="composer-billing" id="composer-billing">演示数据 · 不保存</span>
-            <button type="submit" className="btn-ms btn-ms-primary" id="btn-send">生成提案</button>
-          </div>
+          <button type="submit" className="composer-send-btn" id="btn-send" aria-label="生成提案" title="生成提案">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 12.5V3.5M8 3.5L4.25 7.25M8 3.5L11.75 7.25" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </button>
         </div>
       </form>
     </div>
@@ -73,9 +65,9 @@ function Observatory() {
     <div id="perspective-banner-slot"/>
     <div className="observatory-body">
       <div className="observatory-stage" id="observatory-stage"/>
-      <aside className="provenance-drawer" id="provenance-drawer" aria-label="事实溯源与属性检查"/>
+      <aside className="provenance-drawer collapsed" id="provenance-drawer" aria-label="事实溯源与属性检查"/>
     </div>
-    <div className="bottom-timeline" id="bottom-timeline" aria-label="双轨因果时间轴"/>
+    <div className="bottom-timeline collapsed" id="bottom-timeline" aria-label="双轨因果时间轴"/>
   </section>
 }
 
@@ -117,11 +109,12 @@ function Settings({ info }: { info: RuntimeInfo }) {
     { label: '每次规划最多请求', value: attempts, update: setAttempts }
   ]
   return <dialog className="sg-dialog ob-scope" id="dialog-settings" aria-labelledby="settings-title"
+    onClose={event=>{const key=event.currentTarget.querySelector<HTMLInputElement>('input[name=key]');if (key) key.value=''}}
     onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
     <div className="dialog-head">
       <div>
         <h2 className="dialog-title" id="settings-title">外观、AI 连接与推演预算</h2>
-        <div className="text-muted-ob">Singularity {info.version} · {info.packaged ? '桌面版' : '开发版'} · 离线预览</div>
+        <div className="text-muted-ob">Singularity {info.version} · {info.packaged ? '桌面版' : '开发版'} · 本地工作台</div>
       </div>
       <button className="icon-btn-dark" onClick={event => event.currentTarget.closest('dialog')?.close()} aria-label="关闭设置">✕</button>
     </div>
@@ -133,13 +126,11 @@ function Settings({ info }: { info: RuntimeInfo }) {
             className={`theme-opt-btn ${theme === choice ? 'active' : ''}`}
             data-theme-choice={choice} aria-pressed={theme === choice}
             onClick={() => setAppTheme(choice)}>
-            {choice === 'light' ? '浅色 · 冷灰制图' : choice === 'dark' ? '深色 · 午夜星图' : '双面 · 经典对比'}
+            {choice === 'light' ? '浅色 · 稿纸制图' : choice === 'dark' ? '深色 · 午夜星图' : '双面 · 经典对比'}
           </button>)}
         </div>
       </div>
-      <p>当前为离线模式。建档、图谱查询、行动结算和归档均在本机完成，不消耗订阅额度。</p>
-      <div>{['Google Antigravity · agy', 'ChatGPT 官方订阅', 'OpenAI API / 兼容网关'].map(label =>
-        <div className="kv-row" key={label}><span>{label}</span><span className="text-muted-ob">尚未接入</span></div>)}</div>
+      <Connections/>
       <div className="flex-between">
         <strong>角色规划请求上界估算</strong>
         <output className="mono" aria-live="polite">{actors * steps * attempts} 次</output>

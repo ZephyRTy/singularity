@@ -5,7 +5,7 @@ import asOf from '../../../docs/reference/as-of.sql?raw'
 export interface Row {
   record_id: string
   type_key: string
-  kind: 'fact' | 'event' | 'entity'
+  kind: 'fact' | 'event' | 'entity' | 'tombstone'
   valid_from: number
   valid_to?: number | null
   subject_id?: string | null

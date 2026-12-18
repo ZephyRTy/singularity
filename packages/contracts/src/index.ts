@@ -4,10 +4,11 @@ export interface RuntimeInfo {
   version: string
   platform: 'darwin' | 'win32' | 'other'
   packaged: boolean
-  mode: 'offline-preview'
+  mode: 'local-first'
 }
 
 export interface DesktopAPI {
+  agent: AgentAPI
   worlds: WorldAPI
   describe(): Promise<RuntimeInfo>
 }
@@ -19,7 +20,34 @@ export interface Seed {
   template: string
   fields?: Record<string, string | number>
 }
+export type AuthorCommand =
+  | { op:'create', ref:string, type:string, name:string }
+  | ({ op:'assert', subject:string, predicate:string, holder:string|null } &
+      ({ value:Scalar } | { target:string }))
+
+export interface AuthorEdit {
+  command: AuthorCommand
+  basis: 'stated' | 'inferred'
+  evidence: { messageId:string, quote:string }[]
+}
+export interface AuthorDraft {
+  kind:'draft'
+  edits:AuthorEdit[]
+  assumptions:string[]
+}
+export interface AuthorAction {
+  kind:'author'
+  text:string
+  draft:AuthorDraft
+}
+// Stable across preview, approval and replay. Temporary refs never become IDs.
+export const draftEntityId = (revision:string,index:number) => 'n'+index+'-'+revision
+export type Approval = string | { id:string, confirmed:number[] }
+export type Edge = {from:string, key:string, to:string}
 export type Action =
+  | { kind:'remove', entity:string }
+  | { kind:'relation', edge:Edge, replacement:Edge|null }
+  | AuthorAction
   | { kind: 'act', action: string, args: Record<string, string | number>, option?: number }
   | { kind: 'revise', names: Record<string, string>, beliefs: Record<string, number> }
   | { kind: 'add', name: string }
@@ -27,8 +55,8 @@ export type Action =
 
 export interface Projection {
   nodes: { id:string, type:string, name:string, values:Record<string, Scalar | null> }[]
-  links: { from:string, to:string, key:string }[]
-  beliefs: { id:string, subject:string, holder:string, key:string, value:number }[]
+  links: Edge[]
+  beliefs: { id:string, subject:string, holder:string, key:string, value:Scalar }[]
 }
 export interface WorldEvent {
   id:string
@@ -73,8 +101,36 @@ export interface WorldAPI {
   create(seed: Seed): Promise<WorldView>
   read(cursor: { world: string, branch: Branch, rev?: string }): Promise<WorldView>
   preview(change: Change): Promise<Proposal>
-  accept(id: string): Promise<WorldView>
+  accept(id: Approval): Promise<WorldView>
   reject(id: string): Promise<void>
   exportArchive(world: string): Promise<boolean>
   importArchive(): Promise<WorldView | null>
+}
+
+export type Connect =
+  | {kind:'restore'}
+  | {kind:'api', base:string, key:string, model:string, remember:boolean}
+  | {kind:'chatgpt'}
+  | {kind:'agy', personalPlanConfirmed:boolean}
+
+export type Connection =
+  | {kind:'offline', warning?:string}
+  | {kind:'api', id:string, base:string, model:string, remembered:boolean}
+  | {kind:'chatgpt', id:string, account:string, models:{id:string,name:string}[]}
+  | {kind:'agy', id:string, path:string, version:string}
+
+export interface ComposeRequest extends Cursor {
+  connection:string
+  model:string
+  text:string
+  includeEntities:boolean
+}
+export type ComposeResult = AuthorAction | {kind:'clarify',question:string,candidates:string[]}
+export interface AgentAPI {
+  status(): Promise<Connection>
+  connect(options:Connect): Promise<Connection>
+  disconnect(): Promise<Connection>
+  compose(request:ComposeRequest): Promise<ComposeResult>
+  cancel(): Promise<void>
+  usage(): Promise<void>
 }

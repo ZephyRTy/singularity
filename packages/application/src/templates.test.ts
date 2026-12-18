@@ -142,3 +142,50 @@ it('rejects cross-template commands, invalid participants and re-signed incompat
   }
   expect(db.list()).toHaveLength(1)
 })
+
+it('replaces or retracts a relationship without changing the original branch or firing rules',()=>{
+  const v=create('last-memory')
+  const edge={from:'lin',key:'remembers',to:'river'}
+  const change={kind:'relation',edge,replacement:{...edge,to:'sun'}} as const
+  expect(()=>preview(v,{...change,replacement:edge})).toThrow('E_NO_CHANGE')
+  expect(()=>preview(v,{...change,replacement:{...edge,to:'moon'}})).toThrow('E_CONFLICT')
+  expect(()=>preview(v,{...change,replacement:{...edge,to:'yu'}})).toThrow('E_TYPE')
+  const next=apply(v,change)
+  expect(next.tick).toBe(0)
+  expect(next.events).toEqual([])
+  expect(values(next,'sun').power).toBe(1)
+  expect(values(next,'river')).toMatchObject({present:true,power:0})
+  expect(()=>preview(next,change)).toThrow('E_REF')
+  const off=apply(next,{kind:'relation',edge:change.replacement,replacement:null})
+  expect(values(off,'sun').power).toBe(0)
+  expect(db.read({world:v.world,branch:'trial',rev:next.rev}).links).toContainEqual(change.replacement)
+  expect(db.read({world:v.world,branch:'canon'}).links).toEqual(v.links)
+  roundTrip(off)
+})
+
+it.each(['guild','lin'])('removes %s with its beliefs and linked facts, preserving previous events',entity=>{
+  const v=create('time-market')
+  const before=apply(v,{kind:'act',action:'payTime',args:{from:'lin',to:'guild',amount:5}})
+  const proposal=preview(before,{kind:'remove',entity})
+  expect(proposal.next).toMatchObject({links:[],beliefs:[]})
+  expect(proposal.next.nodes).toHaveLength(1)
+  db.reject(proposal.id)
+  expect(db.read({world:v.world,branch:'trial'})).toEqual(before)
+  const after=apply(before,{kind:'remove',entity})
+  expect(after.events).toEqual(before.events)
+  expect(after.tick).toBe(1)
+  expect(after.nodes.map(n=>n.id)).not.toContain(entity)
+  expect(db.read({world:v.world,branch:'trial',rev:before.rev}).beliefs).toEqual(v.beliefs)
+  expect(()=>preview(after,{kind:'remove',entity})).toThrow('E_REF')
+  expect(JSON.parse(db.exportArchive(v.world)).data.format).toBe(4)
+  roundTrip(after)
+})
+
+it('tombstones same-tick creations without removing the historical creation',()=>{
+  const v=create('empty-world')
+  const created=apply(v,{kind:'add',name:'港'})
+  const next=apply(created,{kind:'remove',entity:created.nodes[0]!.id})
+  expect(next.nodes).toEqual([])
+  expect(db.read({world:v.world,branch:'trial',rev:created.rev}).nodes).toEqual(created.nodes)
+  roundTrip(next)
+})

@@ -16,7 +16,7 @@ export interface Model {
     fields: Record<string, { type: string, minimum?: number, unit?: string }>
   }>
   actions: Record<string, { label: string, operator: string, access?: string, emit: string }>
-  rules?: Record<string, { label: string, subject: string, condition: unknown, effect: unknown }>
+  rules?: Record<string, { label: string, subject: string, condition: unknown, effect: { property?:string, grant?:string, [key:string]:unknown } }>
 }
 interface Actor {
   id: string
@@ -120,4 +120,10 @@ export function inputs(t: Template) {
 
 export function intents(t: Template) {
   return Object.entries(t.model.actions).filter(([, spec]) => spec.access !== 'rule')
+}
+
+// Derived and continuously supplied attributes are never base facts.
+export function managed(t:Template, key:string) {
+  return !!t.model.predicates[key]?.derive || Object.values(t.model.rules ?? {})
+    .some(r=>r.effect.property===key || r.effect.grant===key)
 }

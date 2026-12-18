@@ -1,3 +1,6 @@
+import Ajv from 'ajv'
+import schema from '../../../docs/agent/response.schema.json'
+import type { AuthorDraft } from '../../contracts/src'
 import { inputs, templateFor } from '../../templates/src'
 import type { Action, Seed, Branch, Change } from '../../contracts/src'
 
@@ -76,9 +79,37 @@ function record<T>(input: unknown, parse: (value:unknown) => T): Record<string,T
   return Object.fromEntries(Object.entries(dictionary(input)).map(([k,v]) => [k,parse(v)]))
 }
 
+const validDraft = new Ajv({strictTypes:false,ownProperties:true}).compile<AuthorDraft>({
+  ...schema, $ref:'#/definitions/draft'
+})
+
+function edge(input:unknown) {
+  const e = fields(input,['from','key','to'])
+  return {from:label(e.from),key:label(e.key),to:label(e.to)}
+}
+
 function action(input: unknown): Action {
   const v = dictionary(input)
   switch (v.kind) {
+    case 'remove':
+      fields(v,['kind','entity'])
+      return {kind:'remove',entity:label(v.entity)}
+    case 'relation':
+      fields(v,['kind','edge','replacement'])
+      return {kind:'relation',edge:edge(v.edge),replacement:v.replacement===null ? null : edge(v.replacement)}
+    case 'author': {
+      fields(v,['kind','text','draft'])
+      const text = v.text
+      check(typeof text === 'string' && text.trim() && text.length <= 8192,'E_EVIDENCE')
+      check(validDraft(v.draft),'E_DRAFT')
+      for (const edit of v.draft.edits) {
+        if (edit.command.op === 'create') label(edit.command.name)
+        for (const e of edit.evidence) {
+          check(e.messageId === 'source' && e.quote.trim() && text.includes(e.quote),'E_EVIDENCE')
+        }
+      }
+      return {kind:'author',text,draft:structuredClone(v.draft)}
+    }
     case 'act': {
       fields(v, v.option === undefined ? ['kind','action','args'] : ['kind','action','args','option'])
       const args = record(v.args, a => typeof a === 'number' ? integer(a) : label(a))

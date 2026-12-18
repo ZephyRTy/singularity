@@ -1,16 +1,12 @@
-// Headless stream-json test double. No CLI, credentials or network required.
+// Offline Headless process. Exercise the adapter's stdin and JSON event contract.
 import { createInterface } from 'node:readline'
-const input = createInterface({ input: process.stdin })
+const input = createInterface({input:process.stdin})
 for await (const line of input) {
-  const task = JSON.parse(line)
-  if (task.type !== 'user') throw Error('Expected user task')
-  const denied = process.argv.includes('--denied')
-  console.log(JSON.stringify({
-    type: 'result',
-    status: denied ? 'error' : 'success',
-    response: denied ? 'permission denied' : JSON.stringify({
-      kind: 'clarify', question: '你说的是哪位林？', candidates: ['lin', 'lin2']
-    })
-  }))
+  const task=JSON.parse(line)
+  if (task.event!=='user' || !task.message.content) throw Error('Expected user task')
+  if (process.argv.includes('--hang')) await new Promise(resolve=>setTimeout(resolve,20000))
+  const result=process.argv.includes('--denied') ? {status:'ERROR',error:'permission denied'} :
+    {status:'SUCCESS',response:JSON.stringify({kind:'clarify',question:'你说的是哪位林？',candidates:['lin','lin2']})}
+  console.log(JSON.stringify({event:'result',result}))
   break
 }

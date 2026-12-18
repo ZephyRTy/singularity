@@ -1,3 +1,4 @@
+import { authorChanges } from './author'
 import type { Action, Projection, Seed, WorldEvent } from '../../contracts/src'
 import type { Row } from '../../storage/src/database'
 import { intents, type Template } from '../../templates/src'
@@ -39,10 +40,43 @@ export function eventsOf(rows: Row[]): WorldEvent[] {
   }).sort((a,b) => a.tick - b.tick || a.seq - b.seq)
 }
 
+// Close earlier intervals. For a correction at the same tick, suppress the
+// row only in the new revision without creating an empty interval.
+function close(row:Row,tick:number):Row {
+  return row.valid_from<tick ? {...row,valid_to:tick} :
+    {kind:'tombstone',record_id:row.record_id,type_key:row.type_key,valid_from:tick}
+}
+
 function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'}>, id:string, tick:number): Row[] {
+  if (action.kind === 'author') return authorChanges(t,rows,action,id,tick)
   const actors = rows.filter(r => r.kind === 'entity')
+  if (action.kind==='remove') {
+    const key = action.entity
+    check(actors.some(r=>r.record_id===key),'E_REF')
+    return rows.filter(r=>r.record_id===key || (r.kind==='fact' &&
+      [r.subject_id,r.target_id,r.holder_id].includes(key))).map(r=>close(r,tick))
+  }
+  if (action.kind==='relation') {
+    const old = rows.find(r=>r.kind==='fact' && r.holder_id==null && r.type_key===action.edge.key &&
+      r.subject_id===action.edge.from && r.target_id===action.edge.to)
+    check(old,'E_REF')
+    const changes = [close(old,tick)]
+    if (action.replacement) {
+      const {from,to,key} = action.replacement
+      check(from!==to,'E_REF')
+      check(Object.hasOwn(t.model.predicates,key),'E_TYPE')
+      const spec = t.model.predicates[key]!
+      check(actors.some(a=>a.record_id===from && spec.subject.includes(a.type_key)) &&
+        actors.some(a=>a.record_id===to && spec.target?.includes(a.type_key)),'E_TYPE')
+      check(from!==old.subject_id || to!==old.target_id || key!==old.type_key,'E_NO_CHANGE')
+      check(!rows.some(r=>r!==old && r.kind==='fact' && r.subject_id===from && r.type_key===key &&
+        (spec.cardinality==='one'||r.target_id===to)),'E_CONFLICT')
+      changes.push({kind:'fact',record_id:'rel-'+id,type_key:key,subject_id:from,target_id:to,valid_from:tick})
+    }
+    return changes
+  }
   if (action.kind === 'revise') {
-    const beliefs = rows.filter(r => r.holder_id != null)
+    const beliefs = rows.filter(r => r.holder_id != null && typeof JSON.parse(r.payload!) === 'number')
     fields(action.names,actors.map(r => r.record_id))
     fields(action.beliefs,beliefs.map(r => r.record_id))
     const records = [...actors,...beliefs]
@@ -78,7 +112,7 @@ export function calculate(t:Template, rows:Row[], action:Action, id:string, base
   }
   const merged = new Map(rows.map(r => [r.record_id,r]))
   for (const r of changes) {
-    if (r.valid_to === tick) merged.delete(r.record_id)
+    if (r.kind==='tombstone' || r.valid_to === tick) merged.delete(r.record_id)
     else merged.set(r.record_id,r)
   }
   const next:Projection = project(t.model,[...merged.values()])

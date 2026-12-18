@@ -2,12 +2,37 @@ import { bindSplit, applyPalette, readStoredTheme, THEME_LABELS, THEME_ORDER } f
 import { INITIAL_CONNECTIONS, TEMPLATES, createInitialWorlds } from './data.js';
 
 const VIEWS = [
-  { id: 'graph', label: '关系图谱', key: '1' },
-  { id: 'rules', label: '规则依赖', key: '2' },
-  { id: 'timeline', label: '因果时间轴', key: '3' },
-  { id: 'wiki', label: '百科与视角', key: '4' },
-  { id: 'compare', label: '分支对照', key: '5' }
+  { id: 'graph', label: '图谱', fullLabel: '关系图谱', key: '1' },
+  { id: 'rules', label: '规则', fullLabel: '规则依赖', key: '2' },
+  { id: 'timeline', label: '时间轴', fullLabel: '因果时间轴', key: '3' },
+  { id: 'wiki', label: '百科', fullLabel: '百科与视角', key: '4' },
+  { id: 'compare', label: '对照', fullLabel: '分支对照', key: '5' }
 ];
+
+const FIELD_LABELS = {
+  timeCredit: '可交易寿命',
+  status: '身份',
+  registry: '登记处',
+  amount: '转移数额',
+  operator: '结算算子',
+  from: '付款方',
+  to: '收款方',
+  alive: '在世',
+  present: '存于世',
+  power: '神力',
+  divine: '神性',
+  regeneration: '自愈',
+  trigger: '触发条件',
+  target: '目标',
+  note: '备注',
+  solvency: '偿付校验',
+  totalInWorld: '世界守恒池',
+  ruleCheck: '守恒校验',
+  remembersCount: '记忆者计数',
+  source: '来源'
+};
+
+const CORE_CANVAS_KEYS = new Set(['timeCredit', 'amount', 'power', 'alive', 'present', 'note']);
 
 const desktopPreview = document.getElementById('app').hasAttribute('data-platform');
 
@@ -17,8 +42,10 @@ const state = {
   activeWorldId: 'time-market',
   activeView: 'graph',
   selectedNodeId: 'lin',
-  drawerOpen: true,
-  timelineCollapsed: false,
+  drawerOpen: false,
+  timelineCollapsed: true,
+  showQuickPrompts: false,
+  showArchivedTurns: false,
   composerMode: 'author',
   graphZoom: 1,
   connectMode: false,
@@ -58,6 +85,8 @@ const el = {
   composerForm: document.getElementById('composer-form'),
   composerInput: document.getElementById('composer-input'),
   composerModes: document.getElementById('composer-modes'),
+  btnTogglePrompts: document.getElementById('btn-toggle-prompts'),
+  btnSend: document.getElementById('btn-send'),
   observatoryStage: document.getElementById('observatory-stage'),
   provenanceDrawer: document.getElementById('provenance-drawer'),
   bottomTimeline: document.getElementById('bottom-timeline'),
@@ -127,50 +156,49 @@ function escapeHtml(str) {
 /* ================= TOPBAR & GLOBAL SHELL ================= */
 
 function renderDemoProvider() {
-  // Provider Status Pill & Composer Billing Readout
   const conn = getActiveConnection(state.composerMode === 'simulate' ? 'planner' : 'author');
   if (state.offlineMode) {
     el.providerDot.className = 'status-dot muted';
-    el.providerLabel.textContent = '本地离线 · 引擎可用';
-    el.composerBilling.innerHTML = `<span class="status-dot muted"></span><span>本地离线（仅手工建档与已知行动结算）</span>`;
+    el.providerLabel.textContent = '离线';
+    if (el.composerBilling) el.composerBilling.innerHTML = `<span class="status-dot muted"></span><span>本地离线</span>`;
   } else if (state.quotaPaused) {
     el.providerDot.className = 'status-dot danger';
-    el.providerLabel.textContent = '额度到限 · 已暂停';
-    el.composerBilling.innerHTML = `<span class="status-dot danger"></span><span>任务已暂停 · 绝不静默切换计费源</span>`;
+    el.providerLabel.textContent = '已暂停';
+    if (el.composerBilling) el.composerBilling.innerHTML = `<span class="status-dot danger"></span><span>额度到限 · 已暂停</span>`;
   } else {
     el.providerDot.className = `status-dot ${conn.kind === 'antigravity' ? 'canon' : 'trial'}`;
     el.providerLabel.textContent = conn.kind === 'antigravity'
-      ? `agy · ${conn.transport.toUpperCase()}`
-      : conn.kind === 'chatgpt-plan' ? 'ChatGPT 套餐' : 'OpenAI API';
-    const shortBill = conn.kind === 'antigravity'
-      ? `agy (${conn.transport.toUpperCase()}) · 个人订阅`
-      : conn.kind === 'chatgpt-plan'
-        ? `ChatGPT 套餐 · ${conn.modelId}`
-        : `OpenAI API · ${conn.modelId}`;
-    el.composerBilling.innerHTML = `<span class="status-dot ${conn.kind === 'antigravity' ? 'canon' : 'trial'}"></span><span>${escapeHtml(shortBill)}</span>`;
+      ? 'agy'
+      : conn.kind === 'chatgpt-plan' ? 'ChatGPT' : 'OpenAI';
+    if (el.composerBilling) {
+      el.composerBilling.innerHTML = `<span class="status-dot ${conn.kind === 'antigravity' ? 'canon' : 'trial'}"></span><span>${escapeHtml(el.providerLabel.textContent)}</span>`;
+    }
   }
 }
 
 function renderTopbar() {
   const w = currentWorld();
   el.worldName.textContent = w.name;
-  el.msSubtitle.textContent = w.subtitle;
+  if (el.msSubtitle) el.msSubtitle.textContent = w.subtitle;
 
   const branchObj = w.branches.find(b => b.id === w.activeBranch) || w.branches[0];
-  el.msCursorMeta.textContent = `当前分支 ${branchObj.headRev} · 第 ${w.activeTick} ${w.tickUnit} · 模型 ${w.modelVersion}`;
+  if (el.msCursorMeta) {
+    el.msCursorMeta.textContent = `当前分支 ${branchObj.headRev} · 第 ${w.activeTick} ${w.tickUnit} · 模型 ${w.modelVersion}`;
+  }
 
   // Perspective Switcher
   el.perspectiveSwitcher.innerHTML = w.perspectives.map(p => {
     const active = w.perspective === p.id;
     const isChar = p.id !== 'author';
-    return `<button type="button" class="perspective-btn ${active ? 'active' : ''} ${isChar ? 'is-character' : ''}" data-perspective="${p.id}" aria-pressed="${active}">${escapeHtml(p.label)}</button>`;
+    const shortLabel = p.id === 'author' ? '客观' : p.label.replace(/（.*?）/, '');
+    return `<button type="button" class="perspective-btn ${active ? 'active' : ''} ${isChar ? 'is-character' : ''}" data-perspective="${p.id}" aria-pressed="${active}" title="切换至${escapeHtml(p.label)}视角">${escapeHtml(shortLabel)}</button>`;
   }).join('');
 
-  // View Tabs
+  // View Tabs (clean labels, shortcut in tooltip)
   el.viewTabs.innerHTML = VIEWS.map(v => {
     const selected = state.activeView === v.id;
-    return `<button type="button" class="view-tab" role="tab" aria-selected="${selected}" tabindex="${selected ? '0' : '-1'}" data-view="${v.id}">
-      <span>${v.label}</span><span class="kbd">${v.key}</span>
+    return `<button type="button" class="view-tab" role="tab" aria-selected="${selected}" tabindex="${selected ? '0' : '-1'}" data-view="${v.id}" title="${v.fullLabel}（快捷键 ${v.key}）">
+      <span>${v.label}</span>
     </button>`;
   }).join('');
 
@@ -179,7 +207,7 @@ function renderTopbar() {
   el.cursorPill.className = `cursor-pill mono ${isTrial ? 'is-trial' : 'is-canon'}`;
   const maxTick = Math.max(...w.branches.map(b => b.tick), 1);
   el.cursorPill.innerHTML = `
-    <span class="status-dot ${isTrial ? 'trial' : 'canon'}"></span>
+    <span class="status-dot ${isTrial ? 'trial' : 'muted'}"></span>
     <span>${isTrial ? '试演' : '正史'} ${escapeHtml(branchObj.headRev)} · 第 ${w.activeTick} ${w.tickUnit}</span>
     <button type="button" class="tick-step-btn" data-step="-1" ${w.activeTick <= 0 ? 'disabled' : ''} aria-label="上一世界时刻">‹</button>
     <button type="button" class="tick-step-btn" data-step="1" ${w.activeTick >= maxTick ? 'disabled' : ''} aria-label="下一世界时刻">›</button>
@@ -222,19 +250,31 @@ function syncDrawerChrome() {
 
 function renderManuscript() {
   const w = currentWorld();
+  const branchObj = w.branches.find(b => b.id === w.activeBranch) || w.branches[0];
+  const isTrial = branchObj.mode === 'trial';
 
-  // Quick prompts
+  // Quick prompts: hidden by default unless toggled or empty world
+  const showPrompts = w.turns.length === 0 || state.showQuickPrompts;
+  el.quickPrompts.classList.toggle('hidden', !showPrompts);
   el.quickPrompts.innerHTML = w.quickPrompts.map((text, idx) =>
     `<button type="button" class="quick-prompt-chip" data-quick-prompt="${idx}">${escapeHtml(text)}</button>`
   ).join('');
+  if (el.btnTogglePrompts) {
+    el.btnTogglePrompts.setAttribute('aria-expanded', String(showPrompts));
+    el.btnTogglePrompts.textContent = showPrompts ? '· 收起示例 ▴' : '· 示例 ▾';
+  }
 
   if (w.turns.length === 0) {
     el.manuscriptFeed.innerHTML = `
+      <div class="manuscript-folio">
+        <span class="mono">第 0 ${w.tickUnit} · 空白手稿</span>
+        <span>审批先于落库</span>
+      </div>
       <div class="turn-block">
         <h1 class="chronicle-title">开始书写你的新世界</h1>
-        <p class="turn-narrative">当前处于最小合法空模型（WDL 0.2）。你可以直接用自然语言描述角色、关系、资源或世界规律；所有 AI 提取的结果都将先以带原文引用的提案形式呈现在此，经你确认后才会写入正史。</p>
+        <p class="turn-narrative">直接用自然语言描述角色、关系、资源或世界规律。所有提取的变更都会先以虚线校样呈现，经你勾定落墨后才会写入正史。</p>
         <div class="source-quote">
-          <div class="source-quote-ref"><span>创作示例</span><span>审批先于落库</span></div>
+          <div class="source-quote-ref"><span>书写示例</span></div>
           <p class="source-quote-text">「林是钟表行会的成员。他有 40 日可交易寿命，行会有 10 日，却相信林还有 100 日。试演一下明天林向行会支付 12 日的结果。」</p>
         </div>
       </div>
@@ -242,13 +282,30 @@ function renderManuscript() {
     return;
   }
 
-  el.manuscriptFeed.innerHTML = w.turns.map(turn => {
+  // Fold earlier committed turns under the folio header unless expanded
+  const archivedTurns = w.turns.slice(0, -1).filter(t => t.proposal?.status === 'committed');
+  const visibleTurns = state.showArchivedTurns
+    ? w.turns
+    : w.turns.filter(t => !archivedTurns.includes(t));
+
+  const folioHtml = `
+    <div class="manuscript-folio">
+      <span class="mono">第 ${w.activeTick} ${w.tickUnit} · ${isTrial ? '试演支线' : '正史 ' + escapeHtml(branchObj.headRev)}</span>
+      ${archivedTurns.length > 0 ? `
+        <button type="button" class="folio-archive-toggle" id="btn-toggle-archive">
+          ${state.showArchivedTurns ? '收起已归档手稿 ▴' : `已归档 ${archivedTurns.length} 篇 ▾`}
+        </button>
+      ` : `<span>审批先于落库</span>`}
+    </div>
+  `;
+
+  el.manuscriptFeed.innerHTML = folioHtml + visibleTurns.map(turn => {
     const p = turn.proposal;
     const statusBadge = !p ? '' : (
-      p.status === 'committed' ? `<span class="badge badge-ms-canon">已提交正史</span>` :
-      p.status === 'rejected' ? `<span class="badge badge-ms-neutral">已拒绝（未变更图谱）</span>` :
+      p.status === 'committed' ? `<span class="badge badge-ms-canon">已落墨</span>` :
+      p.status === 'rejected' ? `<span class="badge badge-ms-neutral">已舍弃</span>` :
       p.status === 'stale' ? `<span class="badge badge-ms-danger">基线已过期</span>` :
-      `<span class="badge badge-ms-trial">待审批提案</span>`
+      `<span class="badge badge-ms-trial">待定稿</span>`
     );
 
     const isCollapsedCommitted = p && p.status === 'committed' && !state.expandedCommittedProposals[p.id];
@@ -256,17 +313,17 @@ function renderManuscript() {
     const proposalHtml = !p ? '' : isCollapsedCommitted ? `
       <button type="button" class="proposal-committed-summary" data-toggle-committed="${p.id}">
         <span class="flex-row">
-          <span class="badge badge-ms-canon">已提交正史</span>
+          <span class="badge badge-ms-canon">已落墨</span>
           <span>${escapeHtml(p.title)}（${p.edits.length} 项）</span>
         </span>
-        <span class="mono" style="font-size:11px;">展开详情 ▾</span>
+        <span class="mono" style="font-size:11px;">展开 ▾</span>
       </button>
     ` : `
       <div class="proposal-sheet status-${p.status}" data-proposal-id="${p.id}">
         <div class="proposal-header">
-          <div>
+          <div class="flex-row">
+            <span class="status-dot ${p.status === 'pending' ? 'trial' : p.status === 'stale' ? 'danger' : 'muted'}"></span>
             <div class="proposal-title">${escapeHtml(p.title)}</div>
-            <div class="text-muted-ms mono" style="font-size:11px;">目标：${escapeHtml(p.targetBranch)}</div>
           </div>
           <div class="flex-row">
             ${statusBadge}
@@ -280,7 +337,7 @@ function renderManuscript() {
               <div class="proposal-row-main">
                 <div class="proposal-row-label">
                   <span>${escapeHtml(ed.label)}</span>
-                  <span class="badge ${ed.basis === 'inferred' ? 'badge-ms-belief' : 'badge-ms-neutral'}">${ed.basis === 'inferred' ? '推断 inferred' : '明示 stated'}</span>
+                  ${ed.basis === 'inferred' ? `<span class="badge badge-ms-inferred">推测</span>` : ''}
                 </div>
                 <div class="proposal-row-evidence">${escapeHtml(ed.evidence)}</div>
               </div>
@@ -288,6 +345,15 @@ function renderManuscript() {
             </label>
           `).join('')}
         </div>
+        ${turn.quote ? `
+          <details class="evidence-fold">
+            <summary>
+              <span>查看原文依据</span>
+              <span class="mono" style="font-size:11px;">${escapeHtml(turn.quoteRef || '溯源')} ▾</span>
+            </summary>
+            <p class="evidence-fold-body">${escapeHtml(turn.quote)}</p>
+          </details>
+        ` : ''}
         ${p.diagnostic ? `
           <div class="proposal-diagnostic">
             <strong class="mono">${escapeHtml(p.diagnostic.code)}</strong>
@@ -296,14 +362,14 @@ function renderManuscript() {
         ` : ''}
         ${p.status === 'pending' ? `
           <div class="proposal-actions">
-            <button type="button" class="btn-ms btn-ms-primary" data-action="commit" data-prop="${p.id}">确认提交至正史</button>
-            <button type="button" class="btn-ms btn-ms-amber" data-action="simulate" data-prop="${p.id}">在试演分支推演</button>
-            <button type="button" class="btn-ms btn-ms-ghost" data-action="reject" data-prop="${p.id}">拒绝</button>
+            <button type="button" class="btn-ms btn-ms-primary" data-action="commit" data-prop="${p.id}">确认落墨至正史</button>
+            <button type="button" class="btn-ms btn-ms-amber" data-action="simulate" data-prop="${p.id}">保留试演</button>
+            <button type="button" class="btn-ms btn-ms-ghost" data-action="reject" data-prop="${p.id}">舍弃</button>
           </div>
         ` : p.status === 'stale' ? `
           <div class="proposal-actions">
-            <button type="button" class="btn-ms btn-ms-primary" data-action="repreview" data-prop="${p.id}">按最新正史重新预览</button>
-            <button type="button" class="btn-ms btn-ms-ghost" data-action="reject" data-prop="${p.id}">废弃旧提案</button>
+            <button type="button" class="btn-ms btn-ms-primary" data-action="repreview" data-prop="${p.id}">按最新正史重算</button>
+            <button type="button" class="btn-ms btn-ms-ghost" data-action="reject" data-prop="${p.id}">舍弃旧稿</button>
           </div>
         ` : ''}
       </div>
@@ -311,18 +377,11 @@ function renderManuscript() {
 
     return `
       <article class="turn-block">
-        <div class="turn-meta">
-          <span class="badge badge-ms-neutral mono">${escapeHtml(turn.id)}</span>
-          <span>${escapeHtml(turn.meta)}</span>
-        </div>
-        <h2 class="chronicle-title">${escapeHtml(turn.title)}</h2>
+        <h2 class="chronicle-title">${escapeHtml(turn.title.replace(/^回合\s*\d+\s*·\s*/, ''))}</h2>
         <p class="turn-narrative">${escapeHtml(turn.narrative)}</p>
-        ${turn.quote ? `
+        ${!p && turn.quote ? `
           <div class="source-quote">
-            <div class="source-quote-ref">
-              <span>${escapeHtml(turn.quoteRef || '原文证据')}</span>
-              <span>已关联提案</span>
-            </div>
+            <div class="source-quote-ref"><span>${escapeHtml(turn.quoteRef || '原文依据')}</span></div>
             <p class="source-quote-text">${escapeHtml(turn.quote)}</p>
           </div>
         ` : ''}
@@ -330,6 +389,11 @@ function renderManuscript() {
       </article>
     `;
   }).join('');
+
+  document.getElementById('btn-toggle-archive')?.addEventListener('click', () => {
+    state.showArchivedTurns = !state.showArchivedTurns;
+    renderManuscript();
+  });
 }
 
 /* ================= RIGHT PANE: FIVE OBSERVATORY VIEWS ================= */
@@ -439,12 +503,6 @@ function renderGraphView(w) {
         </g>
       </svg>
 
-      <div class="graph-legend">
-        <span class="legend-item"><span class="status-dot canon"></span>正史客观</span>
-        <span class="legend-item"><span class="status-dot trial"></span>试演变化 / 待审草案</span>
-        <span class="legend-item"><span class="status-dot belief"></span>角色信念虚线标注</span>
-      </div>
-
       <div class="graph-stage" id="graph-stage" style="transform: scale(${state.graphZoom});">
         <svg class="graph-edges-svg" id="graph-edges-svg">
           <defs>
@@ -462,14 +520,26 @@ function renderGraphView(w) {
       </div>
 
       <div class="graph-toolbar">
-        <button type="button" class="btn-ob btn-ob-ghost" style="padding:4px 8px;" id="btn-zoom-out" aria-label="缩小图谱">−</button>
-        <span class="mono" style="font-size:11.5px;padding:0 5px;color:var(--ob-text-secondary);">${Math.round(state.graphZoom * 100)}%</span>
-        <button type="button" class="btn-ob btn-ob-ghost" style="padding:4px 8px;" id="btn-zoom-in" aria-label="放大图谱">+</button>
-        <button type="button" class="btn-ob btn-ob-ghost" style="padding:4px 9px;" id="btn-zoom-reset">居中</button>
-        <button type="button" class="btn-ob ${state.connectMode ? 'btn-ob-amber' : 'btn-ob-ghost'}" style="padding:4px 10px;" id="btn-connect-mode">
-          ${state.connectMode ? (state.connectSourceId ? '请点选目标节点…' : '请点选起点节点…') : '+ 连线提议关系'}
+        <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 7px;" id="btn-zoom-out" aria-label="缩小图谱">−</button>
+        <span class="mono" style="font-size:11.5px;padding:0 4px;color:var(--ob-text-secondary);">${Math.round(state.graphZoom * 100)}%</span>
+        <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 7px;" id="btn-zoom-in" aria-label="放大图谱">+</button>
+        <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 8px;" id="btn-zoom-reset">居中</button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 9px;" id="btn-canvas-add-entity">+ 实体</button>
+        <button type="button" class="btn-ob ${state.connectMode ? 'btn-ob-amber' : 'btn-ob-ghost'}" style="padding:3px 9px;" id="btn-connect-mode">
+          ${state.connectMode ? (state.connectSourceId ? '点选目标…' : '点选起点…') : '+ 连线'}
         </button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <div class="legend-wrap">
+          <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 7px;" aria-label="查看图谱图例">?</button>
+          <div class="legend-popover" role="tooltip">
+            <span class="legend-item"><span class="status-dot muted"></span>实线 · 正史客观</span>
+            <span class="legend-item"><span class="status-dot trial"></span>虚线 · 试演 / 待定稿</span>
+            <span class="legend-item"><span class="status-dot belief"></span>便签 · 角色信念</span>
+          </div>
+        </div>
       </div>
+      ${!state.drawerOpen ? `<div class="canvas-hint">点击节点查看属性与溯源</div>` : ''}
     </div>
   `;
 
@@ -484,10 +554,10 @@ function renderEdgesSvg(nodes, edges) {
     const b = byId[edge.to];
     if (!a || !b) return '';
 
-    const aW = 208;
-    const aH = a.kind === 'event' ? 148 : 114;
-    const bW = 208;
-    const bH = b.kind === 'event' ? 148 : 114;
+    const aW = 196;
+    const aH = a.kind === 'event' ? 90 : 80;
+    const bW = 196;
+    const bH = b.kind === 'event' ? 90 : 80;
 
     const ax = a.x + aW / 2;
     const ay = a.y + aH / 2;
@@ -520,13 +590,14 @@ function renderEdgesSvg(nodes, edges) {
     }
 
     const stroke = edge.style === 'trial' ? 'var(--trial-dark)' : 'var(--ob-edge-canon)';
-    const dash = edge.isDraft ? 'stroke-dasharray="5 4"' : '';
+    const dash = edge.isDraft || edge.style === 'trial' ? 'stroke-dasharray="4 3"' : '';
+    const drawClass = edge.isDraft ? 'class="edge-path-draw"' : '';
     const marker = edge.style === 'trial' ? 'url(#arrow-trial)' : 'url(#arrow-canon)';
-    const labelW = Math.max(82, edge.label.length * 9 + 18);
+    const labelW = Math.max(66, edge.label.length * 10 + 18);
 
     return `
       <g>
-        <path d="M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}" fill="none" stroke="${stroke}" stroke-width="${edge.style === 'trial' ? 1.8 : 1.35}" ${dash} marker-end="${marker}"/>
+        <path ${drawClass} d="M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}" fill="none" stroke="${stroke}" stroke-width="${edge.style === 'trial' ? 1.55 : 1.3}" ${dash} marker-end="${marker}"/>
         <rect x="${labelX - labelW / 2}" y="${labelY - 11}" width="${labelW}" height="22" rx="4" fill="var(--ob-surface)" stroke="${edge.style === 'trial' ? 'var(--trial-dark-border)' : 'var(--ob-border)'}" stroke-width="1"/>
         <text x="${labelX}" y="${labelY + 4}" text-anchor="middle" fill="${edge.style === 'trial' ? 'var(--trial-dark)' : 'var(--ob-text-secondary)'}" font-size="11.5" font-family="var(--font-sans)">${escapeHtml(edge.label)}</text>
       </g>
@@ -541,40 +612,33 @@ function renderGraphNodeHtml(n, w, isTrialView) {
   const isFaded = isTrialView && n.fadedInTrial;
   const connectMark = state.connectSourceId === n.id ? 'border-color: var(--trial-dark);' : '';
 
-  const metricsHtml = Object.entries(facts).map(([k, val]) => {
+  // Distill canvas node metrics: show core & changed facts only (full fields in drawer on click)
+  const allEntries = Object.entries(facts);
+  const coreEntries = allEntries.filter(([k]) =>
+    CORE_CANVAS_KEYS.has(k) || (isTrialView && n.changedKeys?.includes(k))
+  );
+  const displayEntries = (coreEntries.length > 0 ? coreEntries : allEntries).slice(0, 2);
+
+  const metricsHtml = displayEntries.map(([k, val]) => {
     const canonVal = n.canonFacts?.[k];
     const changed = isTrialView && n.changedKeys?.includes(k) && canonVal && canonVal !== val;
-    const labelMap = {
-      timeCredit: '可交易寿命',
-      status: '身份',
-      registry: '登记处',
-      amount: '转移数额',
-      operator: '算子',
-      from: '付款方',
-      to: '收款方',
-      alive: '在世',
-      present: '存于世',
-      power: '神力',
-      divine: '神性',
-      regeneration: '自愈',
-      trigger: '触发条件',
-      target: '目标'
-    };
+    const cleanVal = String(val).replace(/\s*(true|false)$/i, '').replace(/（派生）/, '');
+    const cleanCanon = canonVal ? String(canonVal).replace(/\s*(true|false)$/i, '').replace(/（派生）/, '') : '';
 
-    let displayVal = escapeHtml(val);
+    let displayVal = escapeHtml(cleanVal);
     let valClass = 'node-metric-val';
 
     if (!canSeeObjective && (k === 'timeCredit' || k === 'present' || k === 'power')) {
-      displayVal = '未知（视角受限）';
+      displayVal = '未知（受限）';
       valClass += ' masked';
     } else if (changed) {
-      displayVal = `${escapeHtml(canonVal)} → ${escapeHtml(val)}`;
+      displayVal = `${escapeHtml(cleanCanon)} → ${escapeHtml(cleanVal)}`;
       valClass += ' changed';
     }
 
     return `
       <div class="node-metric-row">
-        <span class="node-metric-key">${escapeHtml(labelMap[k] || k)}</span>
+        <span class="node-metric-key">${escapeHtml(FIELD_LABELS[k] || k)}</span>
         <span class="${valClass}">${displayVal}</span>
       </div>
     `;
@@ -591,6 +655,9 @@ function renderGraphNodeHtml(n, w, isTrialView) {
     </button>
   ` : '';
 
+  const shortType = n.isDraft ? '待定稿' : n.kind === 'event' ? '试演事件' : n.type.split(' · ')[0];
+  const shortName = n.name.replace(/\s*·\s*e\d+$/, '');
+
   return `
     <div
       class="graph-node ${selected ? 'selected' : ''} ${n.kind === 'event' ? 'is-event' : ''} ${n.isDraft ? 'is-draft' : ''} ${isFaded ? 'is-faded' : ''}"
@@ -601,10 +668,9 @@ function renderGraphNodeHtml(n, w, isTrialView) {
       aria-label="实体节点 ${escapeHtml(n.name)}"
     >
       <div class="node-top">
-        <span class="node-name">${escapeHtml(n.name)}</span>
-        <span class="status-dot ${n.isDraft || n.kind === 'event' ? 'trial' : 'canon'}" title="${n.isDraft ? '待审提案预览' : '已确认'}"></span>
+        <span class="node-name">${escapeHtml(shortName)}</span>
+        <span class="node-type" style="margin:0;">${escapeHtml(shortType)}</span>
       </div>
-      <div class="node-type">${escapeHtml(n.type)}${n.isDraft ? ' · 待审预览' : ''}</div>
       <div class="node-metrics">${metricsHtml}</div>
       ${beliefChip}
     </div>
@@ -624,10 +690,18 @@ function bindGraphInteractions(w) {
     state.graphZoom = 1;
     renderObservatory();
   });
+  document.getElementById('btn-canvas-add-entity')?.addEventListener('click', createManualEntity);
   document.getElementById('btn-connect-mode')?.addEventListener('click', () => {
     state.connectMode = !state.connectMode;
     state.connectSourceId = null;
     renderObservatory();
+  });
+  document.getElementById('graph-viewport')?.addEventListener('click', (e) => {
+    if (e.target.closest('.graph-node') || e.target.closest('.graph-toolbar')) return;
+    if (state.drawerOpen) {
+      state.drawerOpen = false;
+      syncDrawerChrome();
+    }
   });
 
   // Draggable & clickable nodes
@@ -1079,11 +1153,11 @@ function renderProvenanceDrawer() {
       <div class="drawer-section">
         <div class="drawer-section-title">
           <span>客观基础事实</span>
-          <span class="status-dot ${visible ? 'canon' : 'belief'}"></span>
+          <span class="status-dot ${visible ? 'muted' : 'belief'}"></span>
         </div>
         ${visible ? Object.entries(facts).map(([k, v]) => `
           <div class="kv-row">
-            <span class="kv-key">${escapeHtml(k)}</span>
+            <span class="kv-key">${escapeHtml(FIELD_LABELS[k] || k)}</span>
             <span class="kv-val">${escapeHtml(v)}</span>
           </div>
         `).join('') : `<div class="badge badge-ob-belief">当前角色视角无权查看该客观事实（返回未知）</div>`}
@@ -1094,29 +1168,31 @@ function renderProvenanceDrawer() {
           <div class="drawer-section-title"><span>派生与引擎状态</span></div>
           ${visible ? Object.entries(node.derived).map(([k, v]) => `
             <div class="kv-row">
-              <span class="kv-key">${escapeHtml(k)}</span>
+              <span class="kv-key">${escapeHtml(FIELD_LABELS[k] || k)}</span>
               <span class="kv-val" style="font-family:var(--font-sans);color:var(--ob-text-secondary);">${escapeHtml(v)}</span>
             </div>
           `).join('') : `<div class="text-muted-ob">基于受限视角，派生值不可推断。</div>`}
         </div>
       ` : ''}
 
-      <div class="drawer-section">
-        <div class="drawer-section-title">
-          <span>角色信念（独立认知层）</span>
-          <span class="status-dot belief"></span>
-        </div>
-        ${beliefs.length === 0 ? `<div class="text-muted-ob">无独立记录的角色信念偏差。</div>` : beliefs.map(b => `
-          <div style="padding:9px 10px;border-radius:var(--r-sm);background:var(--belief-dark-tint);border:1px dashed var(--belief-dark-border);display:flex;flex-direction:column;gap:4px;">
-            <div class="flex-between">
-              <strong style="font-size:12px;color:var(--belief-dark);">${escapeHtml(b.holderName)}以为</strong>
-              <span class="mono" style="font-size:12px;color:var(--ob-text-primary);">${escapeHtml(b.value)}</span>
-            </div>
-            ${w.perspective === 'author' ? `<div style="font-size:11px;color:var(--danger-dark);">${escapeHtml(b.discrepancy)}</div>` : ''}
-            <div style="font-size:11px;color:var(--ob-text-secondary);line-height:1.45;">${escapeHtml(b.reason)}</div>
+      ${beliefs.length > 0 ? `
+        <div class="drawer-section">
+          <div class="drawer-section-title">
+            <span>角色信念（独立认知层）</span>
+            <span class="status-dot belief"></span>
           </div>
-        `).join('')}
-      </div>
+          ${beliefs.map(b => `
+            <div style="padding:9px 10px;border-radius:var(--r-sm);background:var(--ob-bg);border:1px dashed var(--belief-dark-border);display:flex;flex-direction:column;gap:4px;">
+              <div class="flex-between">
+                <strong style="font-size:12px;color:var(--belief-dark);">${escapeHtml(b.holderName)}以为</strong>
+                <span class="mono" style="font-size:12px;color:var(--ob-text-primary);">${escapeHtml(b.value)}</span>
+              </div>
+              ${w.perspective === 'author' ? `<div style="font-size:11px;color:var(--ob-text-primary);font-weight:500;">${escapeHtml(b.discrepancy)}</div>` : ''}
+              <div style="font-size:11px;color:var(--ob-text-secondary);line-height:1.45;">${escapeHtml(b.reason)}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
 
       <div class="drawer-section">
         <div class="drawer-section-title"><span>因果与原文溯源链</span></div>
@@ -1149,26 +1225,50 @@ function renderBottomTimeline() {
 
   el.bottomTimeline.classList.toggle('collapsed', state.timelineCollapsed);
 
+  const canonActive = w.activeBranch === 'canon';
+  const trialActive = trial && w.activeBranch === trial.id;
+
   if (state.timelineCollapsed) {
     el.bottomTimeline.innerHTML = `
-      <div class="timeline-ribbon-top">
-        <span class="timeline-ribbon-title">
-          <span>双轨因果时间轴</span>
-          <span class="badge badge-ob-canon mono">${escapeHtml(canon?.headRev || 'r0')}</span>
-          ${trial ? `<span class="badge badge-ob-trial mono">${escapeHtml(trial.headRev)} · 第 ${trial.tick} ${w.tickUnit}</span>` : ''}
-        </span>
-        <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 9px;" id="btn-toggle-timeline">展开轨道</button>
+      <div class="timeline-ruler">
+        <div class="ruler-track">
+          <button type="button" class="ruler-node-btn ${canonActive ? 'active' : ''}" data-jump-branch="canon" data-jump-tick="${canon?.tick ?? 0}">
+            <span class="status-dot muted"></span>
+            <span>正史 ${escapeHtml(canon?.headRev || 'r0')} · 第 ${canon?.tick ?? 0} ${w.tickUnit}</span>
+          </button>
+          ${trial ? `
+            <span class="ruler-line" aria-hidden="true"></span>
+            <button type="button" class="ruler-node-btn ${trialActive ? 'active' : ''}" data-jump-branch="${trial.id}" data-jump-tick="${trial.tick}">
+              <span class="status-dot trial"></span>
+              <span>试演 ${escapeHtml(trial.headRev)} · 第 ${trial.tick} ${w.tickUnit}</span>
+            </button>
+          ` : ''}
+        </div>
+        <div class="flex-row">
+          ${trial ? `<button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 9px;" id="btn-ribbon-adopt">采纳至正史</button>` : ''}
+          <button type="button" class="btn-ob btn-ob-ghost" style="padding:3px 8px;border-color:transparent;" id="btn-toggle-timeline">展开轨道 ▴</button>
+        </div>
       </div>
     `;
     document.getElementById('btn-toggle-timeline')?.addEventListener('click', () => {
       state.timelineCollapsed = false;
       renderBottomTimeline();
     });
+    document.getElementById('btn-ribbon-adopt')?.addEventListener('click', () => {
+      state.activeView = 'compare';
+      renderAll();
+      showToast('已切换至分支对照视图，可勾选根行动生成正史采纳提案', 'trial');
+    });
+    el.bottomTimeline.querySelectorAll('[data-jump-branch]').forEach(g => {
+      g.addEventListener('click', () => {
+        w.activeBranch = g.dataset.jumpBranch;
+        w.activeTick = Number(g.dataset.jumpTick);
+        renderAll();
+        showToast(`游标已切换至 ${w.activeBranch === 'canon' ? '正史' : '试演'} · 第 ${w.activeTick} ${w.tickUnit}`, w.activeBranch === 'canon' ? 'canon' : 'trial');
+      });
+    });
     return;
   }
-
-  const canonActive = w.activeBranch === 'canon';
-  const trialActive = trial && w.activeBranch === trial.id;
 
   el.bottomTimeline.innerHTML = `
     <div class="timeline-ribbon-top">
@@ -1177,7 +1277,7 @@ function renderBottomTimeline() {
         <span class="text-muted-ob" style="font-weight:400;">点击轨道节点可即时切换只读历史游标</span>
       </div>
       <div class="flex-row">
-        ${trial ? `<button type="button" class="btn-ob btn-ob-amber" style="padding:4px 11px;" id="btn-ribbon-adopt">采纳至正史</button>` : ''}
+        ${trial ? `<button type="button" class="btn-ob btn-ob-ghost" style="padding:4px 10px;" id="btn-ribbon-adopt">采纳至正史</button>` : ''}
         <button type="button" class="icon-btn-dark" id="btn-toggle-timeline" title="收起时间轴" aria-label="收起时间轴">▾</button>
       </div>
     </div>
@@ -1190,14 +1290,14 @@ function renderBottomTimeline() {
 
       <div class="track-svg-wrap">
         <svg viewBox="0 0 1000 62" preserveAspectRatio="none" style="width:100%;height:62px;display:block;" aria-hidden="true">
-          <line x1="16" y1="18" x2="984" y2="18" stroke="var(--canon-dark)" stroke-width="2" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>
+          <line x1="16" y1="18" x2="984" y2="18" stroke="var(--ob-border-strong)" stroke-width="1.8" vector-effect="non-scaling-stroke"/>
           ${trial ? `
-            <path d="M 180 18 C 235 18, 255 46, 325 46 L 984 46" fill="none" stroke="var(--trial-dark)" stroke-width="2" stroke-opacity="0.82" vector-effect="non-scaling-stroke"/>
+            <path d="M 180 18 C 235 18, 255 46, 325 46 L 984 46" fill="none" stroke="var(--trial-dark)" stroke-width="1.8" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>
           ` : ''}
         </svg>
 
-        <button type="button" class="track-node-btn ${canonActive ? 'active-canon' : ''}" style="left:18%; top:18px; color:${canonActive ? 'var(--ob-text-primary)' : 'var(--canon-dark)'};" data-jump-branch="canon" data-jump-tick="${canon?.tick ?? 0}">
-          <span class="track-node-dot" style="border-color:var(--canon-dark);"></span>
+        <button type="button" class="track-node-btn ${canonActive ? 'active-canon' : ''}" style="left:18%; top:18px; color:var(--ob-text-primary);" data-jump-branch="canon" data-jump-tick="${canon?.tick ?? 0}">
+          <span class="track-node-dot" style="border-color:var(--ob-text-secondary);"></span>
           <span>第 ${canon?.tick ?? 0} ${w.tickUnit} · 正史基线</span>
         </button>
 
@@ -1458,6 +1558,7 @@ function submitAuthorPrompt(rawText) {
   }
 
   el.composerInput.value = '';
+  el.btnSend?.classList.remove('ready');
   renderAll();
   el.manuscriptFeed.scrollTop = el.manuscriptFeed.scrollHeight;
 }
@@ -1840,15 +1941,25 @@ function bindGlobalEvents() {
     handleProposalAction(btn.dataset.prop, btn.dataset.action);
   });
 
-  // Quick prompts
+  // Quick prompts toggle & chips
+  el.btnTogglePrompts?.addEventListener('click', () => {
+    state.showQuickPrompts = !state.showQuickPrompts;
+    renderManuscript();
+  });
   el.quickPrompts.addEventListener('click', (e) => {
     const chip = e.target.closest('[data-quick-prompt]');
     if (!chip) return;
     const prompt = currentWorld().quickPrompts[Number(chip.dataset.quickPrompt)];
-    if (prompt) submitAuthorPrompt(prompt);
+    if (prompt) {
+      state.showQuickPrompts = false;
+      submitAuthorPrompt(prompt);
+    }
   });
 
-  // Composer form & mode buttons
+  // Composer form, send readiness & mode buttons
+  el.composerInput.addEventListener('input', () => {
+    el.btnSend?.classList.toggle('ready', el.composerInput.value.trim().length > 0);
+  });
   el.composerModes.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
@@ -1896,7 +2007,7 @@ function bindGlobalEvents() {
   });
   el.btnWorlds.addEventListener('click', openWorldsDialog);
   if (!desktopPreview) el.btnSettings.addEventListener('click', openSettingsDialog);
-  el.btnNewEntityQuick.addEventListener('click', createManualEntity);
+  el.btnNewEntityQuick?.addEventListener('click', createManualEntity);
 
   // Native <dialog> light-dismiss on backdrop click & close buttons
   const dialogs = desktopPreview ? [el.dialogWorlds] : [el.dialogWorlds, el.dialogSettings];
@@ -1908,9 +2019,14 @@ function bindGlobalEvents() {
     });
   });
 
-  // Keyboard shortcuts 1-5 for views
+  // Keyboard shortcuts 1-5 for views & Escape to close drawer
   window.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Escape' && state.drawerOpen) {
+      state.drawerOpen = false;
+      syncDrawerChrome();
+      return;
+    }
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const v = VIEWS.find(item => item.key === e.key);

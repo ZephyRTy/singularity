@@ -179,7 +179,7 @@ export function createInitialWorlds() {
         }
       ],
       edges: [
-        { id: 'edge-member', from: 'lin', to: 'guild', label: '隶属于 · memberOf', style: 'canon' },
+        { id: 'edge-member', from: 'lin', to: 'guild', label: '隶属于', style: 'canon' },
         { id: 'edge-pay-out', from: 'lin', to: 'e1', label: '支付 12 日', style: 'trial', onlyInBranch: 'trial-r1' },
         { id: 'edge-pay-in', from: 'e1', to: 'guild', label: '入账 +12 日', style: 'trial', onlyInBranch: 'trial-r1' }
       ],
@@ -213,13 +213,13 @@ export function createInitialWorlds() {
           quote: '林 40 日 → 28 日；钟表行会 10 日 → 22 日；总额 50 日守恒。行会信念仍为 100 日。',
           proposal: {
             id: 'prop-02',
-            title: '待审提案 prop-02 · 采纳第 1 日支付并补充推断',
+            title: '待定稿校样 · 采纳第 1 日支付',
             status: 'pending',
             targetBranch: '正史 r0 → r1',
             edits: [
-              { id: 'ed5', label: '执行根行动：payTime(林 → 钟表行会, 12 日)', delta: '40日 → 28日', basis: 'stated', checked: true, evidence: '来自试演分支 trial-r1 · 事件 e1' },
-              { id: 'ed6', label: '钟表行会库藏同步入账', delta: '10日 → 22日', basis: 'stated', checked: true, evidence: '由 transfer 算子原子结算' },
-              { id: 'ed7', label: '推断：行会因收到会费将林标记为「按期履约」', delta: 'inferred · 待勾选', basis: 'inferred', checked: false, evidence: 'Agent 推测，需作者显式勾选才可写入正史' }
+              { id: 'ed5', label: '林向钟表行会支付 12 日', delta: '40 → 28 日', basis: 'stated', checked: true, evidence: '来自试演分支 trial-r1 · 事件 e1' },
+              { id: 'ed6', label: '钟表行会库藏同步入账', delta: '10 → 22 日', basis: 'stated', checked: true, evidence: '由 transfer 算子原子结算' },
+              { id: 'ed7', label: '将林标记为「按期履约」', delta: '可选', basis: 'inferred', checked: false, evidence: 'Agent 推测，需作者显式勾选才可写入正史' }
             ]
           }
         }

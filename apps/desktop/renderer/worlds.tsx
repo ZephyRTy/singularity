@@ -1,8 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { ViewTabs, Ruler, Subview, lineage, type ViewKey } from './observatory'
+import { Composer } from './agent'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Action, Branch, Proposal, RuntimeInfo, WorldView } from '@singularity/contracts'
 import { inputs, templates, intents, templateFor } from '../../../packages/templates/src'
 import { Graph, Changes, EventLog, describe, displayValue, orderedNodes } from './projection'
-import { Brand, SplitHandle, ToolbarControls } from './chrome'
+import { WorldSwitcher, SplitHandle, ToolbarControls } from './chrome'
+import { DraftEditor, DraftReview, newDraft, withEvidence } from './author'
 import './worlds.css'
 
 const api = window.singularity.worlds
@@ -24,9 +27,15 @@ export async function resume(worlds: Awaited<ReturnType<typeof api.list>>) {
 function diagnostic(error: unknown) {
   const code = String(error).match(/\bE_[A-Z_]+\b/)?.[0] ?? 'E_STORAGE'
   const messages: Record<string, string> = {
+    E_DRAFT: '请检查建档内容。每批需要 1 至 64 条记录。',
+    E_EVIDENCE: '请填写设定原文。各条摘录必须能在原文中逐字找到。',
+    E_DUPLICATE: '本批重复声明了实体编号或同一属性，请合并后再预览。',
+    E_TYPE: '主体、关系目标或字段值不符合当前模板，请检查类型和数值范围。',
+    E_PROTECTED: '派生值和持续效果由规则计算。请通过行动改变已有的生死等状态。',
+    E_CONFIRM: '请逐项确认推断，或返回修改并移除不采纳的条目。',
     E_INPUT: '请检查名称和数值，数量必须是非负安全整数。',
     E_ACCESS: '当前模板不允许直接执行该操作。',
-    E_UNKNOWN: '武器信息缺失，无法判定保护条件。请核实本次行动的武器。',
+    E_UNKNOWN: '行动所需信息不足。请检查武器选项或通过批量建档补齐未知属性。',
     E_PREVENTED: '神明的永生保护生效。只有弑神之剑能解除保护。',
     E_GUARD: '行动前提不成立，请检查所选对象是否仍然在世。',
     E_TRANSFER: '转出方与接收方不能相同，请重新选择。',
@@ -74,12 +83,12 @@ export function LocalLibrary({ worlds, current }: {
   }
   return <section className="local-library">
     <div className="flex-between">
-      <strong>本地世界 · SQLite</strong>
+      <strong>本地世界</strong>
       <button className="btn-ob btn-ob-ghost" disabled={busy} onClick={() => open(api.importArchive)}>导入为副本…</button>
     </div>
     {worlds.length>0 && <div className="stored-worlds">{worlds.map(w => <button className="world-item" key={w.id} disabled={busy}
       onClick={() => open(() => api.read({ world:w.id, branch:'canon' }))}>
-      <strong>{w.name} · {templateFor(w.template).name}</strong><span className="mono">{w.id.slice(0,8)}　打开正史 →</span>
+      <strong>{w.name} · {templateFor(w.template).name}</strong><span className="mono">{worlds.some(v=>v.name===w.name && v.id!==w.id) && w.id.slice(0,8)+'　'}打开正史 →</span>
     </button>)}</div>}
     <form onSubmit={create}>
       <strong>新建本地世界</strong>
@@ -87,7 +96,7 @@ export function LocalLibrary({ worlds, current }: {
         {templates.map(item => <button type="button" key={item.key} data-template={item.key}
           className="template-item" aria-pressed={key===item.key} onClick={() => setKey(item.key)}>
           <strong>{item.name}</strong><span>{item.defaultTickUnit} · {Object.values(item.model.entityTypes).map(e=>e.label).join(' / ')}</span>
-          <span className="mono">WDL {item.model.wdlVersion} · {intents(item).map(([,a])=>a.operator).join(' / ') || '手动建档'}</span>
+          <span className="mono">WDL {item.model.wdlVersion} · {intents(item).map(([,a])=>a.label).join(' / ') || '手动建档'}</span>
         </button>)}
       </div>
       <div className="text-muted-ob">{t.summary}</div>
@@ -110,7 +119,7 @@ export function LocalLibrary({ worlds, current }: {
           return null
         })}>导出 .singularity…</button>
       </div>
-      <span className="text-muted-ob">明文包含模板、初始档案、信念和已提交历史。未确认的提案不导出。</span>
+      <span className="text-muted-ob">明文包含模板、初始档案、信念、设定原文和已提交历史。未确认的提案不导出。</span>
       <button className="btn-ob btn-ob-ghost" onClick={() => {
         localStorage.removeItem(lastWorld)
         location.reload()
@@ -122,20 +131,34 @@ export function LocalLibrary({ worlds, current }: {
 
 function modes(view:WorldView) {
   const t = templateFor(view.template)
-  const list = intents(t).map(([key,spec]) => ({key,label:spec.label}))
+  const list = intents(t).filter(([,spec])=>{
+    const roles=t.model.eventTypes[spec.emit]!.roles
+    const candidates=(role:string)=>view.nodes.filter(n=>roles[role]!.includes(n.type))
+    if (!Object.keys(roles).every(role=>candidates(role).length)) return false
+    return !(roles.from && roles.to) || candidates('from').some(from=>candidates('to').some(to=>from.id!==to.id))
+  }).map(([key,spec]) => ({key,label:spec.label}))
   if (t.authoring) {
     list.push({key:'add',label:'新增实体'})
     if (view.nodes.length > 1) list.push({key:'link',label:'建立关联'})
   }
   if (view.nodes.length) list.push({key:'revise',label:'修订档案'})
+  list.push({key:'author',label:'批量建档'},{key:'compose',label:'AI 整理设定'})
+  if (view.links.length) list.push({key:'relation',label:'修订关系'})
+  if (view.nodes.length) list.push({key:'remove',label:'删除实体'})
   return list
 }
 
 function command(view:WorldView, mode:string, data:FormData):Action {
   const get = (name:string) => String(data.get(name))
+  if (mode==='remove') return {kind:'remove',entity:get('entity')}
+  if (mode==='relation') {
+    const edge = view.links[Number(get('edge'))]!
+    return {kind:'relation',edge,replacement:get('operation')==='unlink' ? null :
+      {from:get('from'),key:edge.key,to:get('to')}}
+  }
   if (mode === 'revise') return {
     kind:mode, names:Object.fromEntries(view.nodes.map(n=>[n.id,get(n.id)])),
-    beliefs:Object.fromEntries(view.beliefs.map(b=>[b.id,Number(get(b.id))]))
+    beliefs:Object.fromEntries(view.beliefs.filter(b=>typeof b.value==='number').map(b=>[b.id,Number(get(b.id))]))
   }
   if (mode === 'add') return {kind:mode,name:get('newName')}
   if (mode === 'link') return {kind:mode,from:get('from'),to:get('to')}
@@ -150,11 +173,40 @@ function command(view:WorldView, mode:string, data:FormData):Action {
 
 function ActionFields({view,mode}:{view:WorldView,mode:string}) {
   const t = templateFor(view.template)
+  const [edgeIndex,setEdgeIndex] = useState(0)
+  const [unlink,setUnlink] = useState(false)
+  const name = (id:string)=>{
+    const text=view.nodes.find(n=>n.id===id)?.name
+    return view.nodes.filter(n=>n.name===text).length>1 ? text+' · '+id.slice(0,9) : text
+  }
+  const options = (types?:string[])=>view.nodes.filter(n=>!types || types.includes(n.type))
+    .map(n=><option key={n.id} value={n.id}>{name(n.id)}</option>)
+  if (mode==='remove') return <>
+    <label>删除对象<select name="entity">{options()}</select></label>
+    <p className="author-note">同时移除当前属性、关联和相关信念。旧稿和行动事件保留。</p>
+  </>
+  if (mode==='relation') {
+    const edge = view.links[edgeIndex]!
+    const spec = t.model.predicates[edge.key]!
+    return <>
+      <label style={{gridColumn:'1 / -1'}}>原关系<select name="edge" value={edgeIndex} onChange={e=>setEdgeIndex(Number(e.target.value))}>
+        {view.links.map((l,i)=><option key={i} value={i}>{name(l.from)} → {t.model.predicates[l.key]!.label} → {name(l.to)}</option>)}
+      </select></label>
+      <label>操作<select name="operation" onChange={e=>setUnlink(e.target.value==='unlink')}>
+        <option value="change">修改两端</option><option value="unlink">撤销关系</option>
+      </select></label>
+      {!unlink && <>
+        <label>新起点<select key={'from'+edgeIndex} name="from" defaultValue={edge.from}>{options(spec.subject)}</select></label>
+        <label>新终点<select key={'to'+edgeIndex} name="to" defaultValue={edge.to}>{options(spec.target)}</select></label>
+      </>}
+    </>
+  }
   if (mode === 'revise') return <>
     {view.nodes.map(n => <label key={n.id}>{t.model.entityTypes[n.type]!.label} · {n.name}
       <input name={n.id} required maxLength={48} defaultValue={n.name}/>
     </label>)}
-    {view.beliefs.map(b => <label key={b.id}>信念 · {t.model.predicates[b.key]!.label}
+    {view.beliefs.map(b => typeof b.value==='number' && <label key={b.id}>
+      {view.nodes.find(n=>n.id===b.holder)?.name} 对 {view.nodes.find(n=>n.id===b.subject)?.name} 的信念 · {t.model.predicates[b.key]!.label}
       <input name={b.id} type="number" required min={0} defaultValue={b.value}/>
     </label>)}
   </>
@@ -170,7 +222,7 @@ function ActionFields({view,mode}:{view:WorldView,mode:string}) {
       const options = orderedNodes(view).filter(n=>types.includes(n.type))
       return <label key={key}>{labels[key] ?? key}
         <select name={key} required defaultValue={options[key==='to'?1:0]?.id}>
-          {options.map(n=><option value={n.id} key={n.id}>{n.name} · {n.id.slice(0,8)}</option>)}
+          {options.map(n=><option value={n.id} key={n.id}>{name(n.id)}</option>)}
         </select>
       </label>
     })}
@@ -188,18 +240,57 @@ export function LocalWorkbench({ initial, info, worlds }: {
   const [view, setView] = useState(initial)
   const [review, setReview] = useState<{ proposal: Proposal, target: Branch, action: Action }>()
   const t = templateFor(view.template)
+  const [input, setInput] = useState(newDraft)
+  const [confirmed, setConfirmed] = useState<number[]>([])
+  const [draftBranch, setDraftBranch] = useState<Branch>(initial.heads.trial ? initial.branch : 'trial')
   const [mode, setMode] = useState(modes(initial)[0]!.key)
   const time = (tick:number) => '第 ' + tick + ' ' + t.defaultTickUnit
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
-  const [drawer, setDrawer] = useState(true)
+  const [drawer, setDrawer] = useState(false)
   const [selected, setSelected] = useState<string>()
-  const [tracks, setTracks] = useState(true)
+  const [active, choose] = useState<ViewKey>('graph')
+  const [archive, showArchive] = useState(false)
+  const [lastMode, setLastMode] = useState<string>()
+  const history = lineage(view)
+  const latest = history[0]!
+  const editor = useRef<HTMLFormElement>(null)
+  const inspect = (id:string) => {setSelected(id);setDrawer(true)}
+  useEffect(()=>{
+    function close(e:KeyboardEvent) {
+      if (e.key==='Escape' && !document.querySelector('dialog[open]')) setDrawer(false)
+    }
+    window.addEventListener('keydown',close)
+    return ()=>window.removeEventListener('keydown',close)
+  },[])
+  function editOnCanvas(from?:string,to?:string,key?:string) {
+    if (busy || review || !atHead) return
+    setLastMode(undefined)
+    setError('')
+    if (!from && t.authoring) {
+      setMode('add')
+      requestAnimationFrame(()=>editor.current?.querySelector<HTMLInputElement>('[name=newName]')?.focus())
+      return
+    }
+    if (input.draft.edits.length>=64) {setError('本批已达 64 条，请先处理已有草稿。'); return}
+    let ref='@canvas1'
+    for (let i=2;input.draft.edits.some(({command:c})=>c.op==='create' && c.ref===ref);i++) ref='@canvas'+i
+    setInput({...input,draft:{...input.draft,edits:[...input.draft.edits,{
+      basis:'stated',evidence:[{messageId:'source',quote:''}],
+      command:from && to && key ? {op:'assert',subject:from,predicate:key,target:to,holder:null}
+        : {op:'create',name:'',ref,type:Object.keys(t.model.entityTypes)[0]!}
+    }]}})
+    setMode('author')
+    setError('')
+    requestAnimationFrame(()=>editor.current?.querySelector<HTMLElement>(input.text ? '[data-edit="'+input.draft.edits.length+'"] input' : 'textarea')?.focus())
+  }
   const atHead = view.heads[view.branch] === view.rev
   const version = (rev: string) => 'r' + view.history.findIndex(r => r.rev === rev)
   const next = review?.proposal.next
 
+  const needsConfirmation = review?.action.kind==='author' &&
+    review.action.draft.edits.some((edit,i)=>edit.basis==='inferred' && !confirmed.includes(i))
   const locked = busy || !!review
   // Step along the selected branch's own ancestry, including its fork point.
   const revisions = new Map(view.history.map(r => [r.rev, r]))
@@ -220,19 +311,29 @@ export function LocalWorkbench({ initial, info, worlds }: {
   function display(result: WorldView) {
     remember(result)
     setView(result)
+    showArchive(false)
+    setSelected(undefined)
+    setInput(newDraft())
+    setDraftBranch(result.heads.trial ? result.branch : 'trial')
     setReview(undefined)
     setMode(modes(result)[0]!.key)
+    setLastMode(undefined)
   }
   function go(branch: Branch, rev?: string) {
+    if (view.branch===branch && view.rev===(rev ?? view.heads[branch]) && !error) return
     void run(async () => display(await api.read({ world:view.world, branch, rev })))
   }
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (mode==='compose') return
     const form = new FormData(event.currentTarget)
-    const action = command(view,mode,form)
+    const action = mode==='author' ? withEvidence(input) : command(view,mode,form)
     const target = form.get('target') === 'trial' ? 'trial' : view.branch
     void run(async () => {
       const proposal = await api.preview({ world:view.world, branch:target, rev:view.rev, action })
+      setConfirmed([])
+      showArchive(false)
+      choose('graph')
       setReview({ target, proposal, action })
     })
   }
@@ -240,27 +341,15 @@ export function LocalWorkbench({ initial, info, worlds }: {
   return <div className="app-shell local-world" data-platform={info.platform}>
     <header className="topbar">
       <div className="topbar-left ms-scope">
-        <Brand/>
-        <button className="world-switcher-btn" aria-haspopup="dialog" aria-label="世界库与归档" disabled={busy || !!review} onClick={() => dialog.current?.showModal()}>
-          <span id="active-world-name">{view.name}</span>⌄
-        </button>
+        <WorldSwitcher disabled={locked} open={()=>dialog.current?.showModal()}>{view.name}</WorldSwitcher>
+        <span className="local-perspective">作者客观</span>
       </div>
       <div className="topbar-divider"/>
       <div className="topbar-right ob-scope">
-        <nav className="view-tabs" role="tablist" aria-label="切换分支" onKeyDown={event => {
-          if (locked || !view.heads.trial || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
-          event.preventDefault()
-          const trial = event.key === 'End' || (event.key !== 'Home' && view.branch === 'canon')
-          event.currentTarget.querySelectorAll('button')[trial ? 1 : 0]?.focus()
-          go(trial ? 'trial' : 'canon')
-        }}>
-          {(['canon','trial'] as const).map(b => <button className="view-tab" role="tab" key={b} tabIndex={view.branch === b ? 0 : -1}
-            disabled={!!review || !view.heads[b]} aria-disabled={locked || !view.heads[b]} aria-selected={b === view.branch}
-            onClick={() => go(b)}>{branchName[b]} {view.heads[b] && version(view.heads[b]!)}</button>)}
-        </nav>
+        <ViewTabs active={active} choose={choose}/>
         <div className="topbar-right-controls">
           <span className={'cursor-pill mono is-' + view.branch}>
-            <span className={'status-dot ' + view.branch}/>
+            <span className={'status-dot ' + (view.branch==='canon'?'muted':'trial')}/>
             <span>{branchName[view.branch]} {version(view.rev)} · {time(view.tick)}{!atHead && ' · 历史只读'}</span>
             <button className="tick-step-btn" aria-label="上一修订" disabled={locked || !previous}
               onClick={() => previous && go(view.branch,previous)}>‹</button>
@@ -272,80 +361,109 @@ export function LocalWorkbench({ initial, info, worlds }: {
       </div>
     </header>
     <main className="workbench">
-      <section className="manuscript-pane ms-scope">
-        <div className="manuscript-header">
-          <strong>{t.name} · WDL {t.model.wdlVersion}</strong>
-          <span className="text-muted-ms">作者客观视角</span>
-        </div>
-        <div className="manuscript-feed">
+      <section className="manuscript-pane ms-scope" aria-label="编年手稿创作区">
+        <div className="manuscript-feed" key={view.rev+(review?'preview':'edit')}>
+          <div className="manuscript-folio">
+            <span className="mono">{time(view.tick)} · {branchName[view.branch]} {version(view.rev)}</span>
+            {history.length>1 ? <button className="folio-archive-toggle" aria-expanded={archive} onClick={()=>showArchive(!archive)}>
+              {archive?'收起已归档手稿 ▴':'已归档 '+(history.length-1)+' 篇 ▾'}</button> : <span>本地保存</span>}
+          </div>
+          {archive && <div className="folio-history">{history.slice(1).map(r=>
+            <button key={r.rev} className="proposal-committed-summary" disabled={locked} onClick={()=>go(view.branch,r.rev)}>
+              <span>{describe(t,r.action)}</span><span className="mono">r{r.index} · {time(r.tick)}</span>
+            </button>)}</div>}
           <article className="turn-block">
-            <span className="turn-meta mono">{version(view.rev)}　/　{branchName[view.branch]}</span>
-            <h1 className="title-chronicle">{view.name} · {time(view.tick)}</h1>
-            <p className="turn-narrative">{t.summary}</p>
-            {view.beliefs.map(b=><div className="source-quote" key={b.id}>
-              <div className="source-quote-ref is-belief">角色信念 · {view.nodes.find(n=>n.id===b.holder)?.name}</div>
-              {view.nodes.find(n=>n.id===b.subject)?.name} 的{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}。
-            </div>)}
+            <h1 className="chronicle-title title-chronicle">{view.name}</h1>
+            <p className="turn-narrative">{latest.action.kind==='author'?latest.action.text:t.summary}</p>
+            {!review && latest.action.kind!=='create' && <details className="folio-entry">
+              <summary className="proposal-committed-summary">
+                <span className="flex-row"><span className="badge badge-ms-canon">已落墨</span>{describe(t,latest.action)}</span>
+                <span className="mono">r{latest.index} ▾</span>
+              </summary>
+              <div>{latest.action.kind==='author' ? latest.action.draft.edits.map(({command:c,basis},i)=>
+                <p key={i}>{c.op==='create'?'新增'+t.model.entityTypes[c.type]!.label+' · '+c.name:t.model.predicates[c.predicate]!.label}
+                  {basis==='inferred'?' · 已确认推断':''}</p>) :
+                <p>{latest.action.kind==='act'?view.events.filter(e=>e.tick===latest.tick).map(e=>t.model.eventTypes[e.type]!.label).join(' → '):'档案修订，不推进时间'}</p>}
+              </div>
+            </details>}
+            {!review && view.beliefs.length>0 && <details className="folio-beliefs">
+              <summary>角色信念 · {view.beliefs.length} 条</summary>
+              {view.beliefs.map(b=><p key={b.id}>{view.nodes.find(n=>n.id===b.holder)?.name}认为
+                {view.nodes.find(n=>n.id===b.subject)?.name} 的{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}。</p>)}
+            </details>}
           </article>
           {!atHead ? <button className="btn-ms btn-ms-primary" onClick={() => go(view.branch)}>返回分支最新版本</button>
           : review && next ? <div className="proposal-sheet status-pending">
-            <div className="proposal-header"><strong>待审 · {describe(t,review.action)} · {branchName[review.target]} · {time(review.proposal.tick)}</strong></div>
-            <Changes view={view} review={review.proposal}/>
+            <div className="proposal-header">
+              <div className="flex-row"><span className="status-dot trial"/><strong className="proposal-title">{describe(t,review.action)} · {branchName[review.target]} · {time(review.proposal.tick)}</strong></div>
+              <span className="badge badge-ms-trial">待定稿</span>
+            </div>
+            {review.action.kind==='author' &&
+              <DraftReview view={view} input={review.action} confirmed={confirmed} onConfirm={setConfirmed}/>}
+            {review.action.kind==='author' ? <details className="evidence-fold">
+              <summary>查看图谱差异 <span>展开 ▾</span></summary>
+              <Changes view={view} review={review.proposal}/>
+            </details> : <Changes view={view} review={review.proposal}/>}
             <div className="proposal-actions">
-              <button disabled={busy} className={`btn-ms ${review.target === 'trial' ? 'btn-ms-amber' : 'btn-ms-primary'}`}
-                onClick={() => run(async () => display(await api.accept(review.proposal.id)))}>
-                确认提交至{branchName[review.target]}</button>
+              <button disabled={busy || needsConfirmation} className="btn-ms btn-ms-primary"
+                onClick={() => run(async () => display(await api.accept({id:review.proposal.id,confirmed})))}>
+                确认落墨至{branchName[review.target]}</button>
               <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
                 await api.reject(review.proposal.id)
                 setReview(undefined)
-              })}>拒绝</button>
+              })}>{review.action.kind==='author'?'返回修改':'舍弃'}</button>
+              {review.action.kind==='author' && <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
+                await api.reject(review.proposal.id)
+                setInput(newDraft())
+                setLastMode(undefined)
+                setReview(undefined)
+              })}>舍弃</button>}
             </div>
-          </div> : <form className="local-action" key={view.rev + view.branch} onSubmit={preview}>
+          </div> : null}
+          {review && error && <div className="proposal-diagnostic" role="alert">{error}</div>}
+        </div>
+        {atHead && !review && <form ref={editor} className="manuscript-composer local-action" key={view.rev + view.branch}
+          onKeyDown={e=>{
+            if(e.key==='Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !busy) {
+              e.preventDefault()
+              if (mode==='compose') editor.current?.querySelector<HTMLButtonElement>('[data-compose]')?.click()
+              else editor.current?.querySelector<HTMLButtonElement>('[type=submit]')?.click()
+            }
+          }} onSubmit={preview}>
             <div className="composer-modes">
-              {modes(view).map(item=><button key={item.key} type="button"
-                className={'composer-mode-btn ' + (mode===item.key?'active':'')}
-                onClick={()=>{setError('');setMode(item.key)}}>{item.label}</button>)}
+              {modes(view).map(item=><button disabled={busy} key={item.key} type="button"
+                aria-pressed={mode===item.key} className={'composer-mode-btn ' + (mode===item.key?'active':'')}
+                onClick={()=>{setError('');setMode(item.key);setLastMode(undefined);editor.current?.scrollTo(0,0)}}>{item.label}</button>)}
             </div>
+            {mode==='compose' ? <Composer view={view} input={input} change={setInput} busy={busy} setBusy={setBusy}
+              ready={draft=>{setInput(draft);setMode('author');setLastMode('compose');editor.current?.scrollTo(0,0)}}/> : <>
+            {mode==='author' && lastMode==='compose' && <span className="text-muted-ms" role="status">已整理 {input.draft.edits.length} 条设定，请核对原文和推断。</span>}
+            {mode==='author' && <DraftEditor view={view} input={input} change={setInput}/>}
             <div className="local-fields">
-              <ActionFields key={mode} view={view} mode={mode}/>
-              <label>目标分支<select name="target" defaultValue={view.heads.trial ? view.branch : 'trial'}>
+              {mode!=='author' && <ActionFields key={mode} view={view} mode={mode}/>}
+              <label>目标分支<select name="target" value={draftBranch}
+                onChange={event=>setDraftBranch(event.target.value==='trial'?'trial':'canon')}>
                 {view.branch === 'canon' && <option value="canon">正史</option>}
                 {(!view.heads.trial || view.branch === 'trial') && <option value="trial">{view.heads.trial ? '试演' : '新建试演分支'}</option>}
               </select></label>
             </div>
-            <button className="btn-ms btn-ms-primary" disabled={busy}>预览变更</button>
-          </form>}
+            <div className="composer-footer"><span className="composer-billing">本地预览 · 不消耗额度</span>
+              <button type="submit" className="btn-ms btn-ms-primary" disabled={busy || (mode==='author' && !input.draft.edits.length)}>预览变更</button>
+            </div>
+            </>}
           {error && <div className="proposal-diagnostic" role="alert">{error}
-            <button className="btn-ms btn-ms-ghost" onClick={() => go(view.branch)}>刷新</button></div>}
-        </div>
+            {error.startsWith('E_STALE') && <button className="btn-ms btn-ms-ghost" onClick={() => go(view.branch)}>刷新</button>}</div>}
+        </form>}
       </section>
       <SplitHandle/>
       <section className="observatory-pane ob-scope">
         <div className="observatory-body">
-          <Graph view={view} preview={review?.proposal} selected={drawer ? selected : undefined}
-            inspect={id => { setSelected(id); setDrawer(true) }}/>
+          {active==='graph' ? <Graph key={view.rev} view={view} preview={review?.proposal} selected={drawer ? selected : undefined}
+            drawer={drawer} inspect={inspect} edit={locked || !atHead ? undefined : editOnCanvas}/>
+            : <Subview active={active} view={view} preview={review?.proposal} inspect={inspect}/>}
           {drawer && <EventLog view={view} preview={review?.proposal} selected={selected} close={() => setDrawer(false)}/>}
         </div>
-        <div className={'bottom-timeline' + (tracks ? '' : ' collapsed')}>
-          <div className="timeline-ribbon-top">
-            <strong className="timeline-ribbon-title">双轨因果时间轴
-              <span className="text-muted-ob">{tracks ? '选择修订回看历史' : branchName[view.branch]+' '+version(view.rev)}</span>
-            </strong>
-            <button className="icon-btn-dark" aria-expanded={tracks} aria-label={tracks ? '收起时间轴' : '展开时间轴'}
-              onClick={() => setTracks(!tracks)}>{tracks ? '▾' : '▴'}</button>
-          </div>
-          {tracks && (['canon','trial'] as const).map(b => <div key={b} className={'local-track '+b}>
-            <span className="mono">{branchName[b]} {view.heads[b] && version(view.heads[b]!)}</span>
-            <div className="local-revisions">
-              {!view.heads[b] && <span className="text-muted-ob">首次确认试演后创建</span>}
-              {view.history.map((r,i) => r.branch === b && <button key={r.rev}
-                className={'track-node-btn' + (view.rev === r.rev ? ' active-'+b : '')}
-                aria-pressed={view.rev === r.rev} disabled={locked} onClick={() => go(b, r.rev)}>
-                <span className="track-node-dot"/>r{i} · {time(r.tick)} · {describe(t,r.action)}
-              </button>)}
-            </div>
-          </div>)}
-        </div>
+        <Ruler view={view} locked={locked} go={go}/>
       </section>
     </main>
     <dialog className="sg-dialog ob-scope" ref={dialog} aria-label="世界库与归档">

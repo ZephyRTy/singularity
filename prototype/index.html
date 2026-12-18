@@ -8,26 +8,18 @@
 </head>
 <body>
   <div class="app-shell" id="app">
-    <!-- Unified Split Top Bar -->
+    <!-- Ultra-Clean Split Top Bar -->
     <header class="topbar" role="banner">
       <div class="topbar-left ms-scope">
         <div class="topbar-brand-group">
-          <div class="traffic-lights" aria-hidden="true">
-            <span class="traffic-dot red"></span>
-            <span class="traffic-dot yellow"></span>
-            <span class="traffic-dot green"></span>
-          </div>
-          <span class="brand-mark">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.45"/>
-              <circle cx="12" cy="12" r="3.4" fill="currentColor"/>
-              <path d="M12 2.5V6M12 18V21.5M2.5 12H6M18 12H21.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <button type="button" class="world-switcher-btn" id="btn-worlds" aria-haspopup="dialog" title="切换世界、模板与本地归档">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="brand-glyph">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.42"/>
+              <circle cx="12" cy="12" r="3.2" fill="currentColor"/>
+              <path d="M12 2.5V5.5M12 18.5V21.5M2.5 12H5.5M18.5 12H21.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
             </svg>
-            Singularity
-          </span>
-          <button type="button" class="world-switcher-btn" id="btn-worlds" aria-haspopup="dialog">
             <span id="active-world-name">时间集市</span>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true" class="chevron-muted">
               <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
@@ -44,19 +36,19 @@
         <div class="topbar-right-controls">
           <div class="cursor-pill" id="cursor-pill" aria-label="当前版本与世界时刻"></div>
 
-          <button type="button" class="provider-pill" id="btn-settings" aria-haspopup="dialog">
+          <button type="button" class="provider-pill" id="btn-settings" aria-haspopup="dialog" title="AI 连接、外观主题与预算设置">
             <span class="status-dot canon" id="provider-dot"></span>
-            <span id="provider-label">agy · ACP</span>
+            <span id="provider-label">agy</span>
           </button>
 
-          <button type="button" class="icon-btn-dark" id="btn-theme-cycle" title="切换主题（当前：统一浅色 · 冷灰制图）" aria-label="切换界面主题">
+          <button type="button" class="icon-btn-dark" id="btn-theme-cycle" title="切换主题（当前：统一浅色 · 稿纸制图）" aria-label="切换界面主题">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="3.1" stroke="currentColor" stroke-width="1.35"/>
               <path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.45 4.45M11.55 11.55L12.6 12.6M12.6 3.4L11.55 4.45M4.45 11.55L3.4 12.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
             </svg>
           </button>
 
-          <button type="button" class="icon-btn-dark active" id="btn-toggle-drawer" title="切换右侧溯源抽屉" aria-label="切换右侧溯源抽屉" aria-pressed="true">
+          <button type="button" class="icon-btn-dark" id="btn-toggle-drawer" title="展开右侧溯源抽屉" aria-label="切换右侧溯源抽屉" aria-pressed="false">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2" stroke="currentColor" stroke-width="1.35"/>
               <path d="M10.25 2.5V13.5" stroke="currentColor" stroke-width="1.35"/>
@@ -68,42 +60,35 @@
 
     <!-- Main Dual-Surface Workbench -->
     <main class="workbench" id="workbench">
-      <!-- Left Surface: Warm Rice Paper Chronicle Manuscript -->
+      <!-- Left Surface: Tactile Editorial Paper Manuscript -->
       <section class="manuscript-pane ms-scope" aria-label="编年手稿创作区">
-        <div class="manuscript-header">
-          <div>
-            <div style="font-size: 12px; font-weight: 600; color: var(--ms-text-primary);" id="ms-world-subtitle">Time Market · 模板 v1.0.0</div>
-            <div class="text-muted-ms mono" id="ms-cursor-meta">基线 r0 · 模型 m1 · 审批先于落库</div>
-          </div>
-          <button type="button" class="btn-ms btn-ms-ghost" style="padding: 4px 9px; font-size: 11.5px;" id="btn-new-entity-quick">
-            + 手动建档
-          </button>
-        </div>
-
         <div class="manuscript-feed" id="manuscript-feed" role="log" aria-live="polite"></div>
 
+        <!-- Continuation-Style Open Writing Footer -->
         <div class="manuscript-composer">
-          <div class="quick-prompts" id="quick-prompts"></div>
-          <form class="composer-box" id="composer-form">
-            <label for="composer-input" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);">输入自然语言设定、假设试演或规则修改</label>
+          <div class="quick-prompts hidden" id="quick-prompts"></div>
+          <form class="composer-open" id="composer-form">
+            <label for="composer-input" class="sr-only">输入自然语言设定、假设试演或规则修改</label>
             <textarea
               id="composer-input"
               class="composer-textarea"
-              placeholder="输入世界设定、角色行动或「如果……会怎样」假设试演（⌘+Enter 发送）…"
+              placeholder="继续书写世界设定，或推演「如果明天林再支付 30 日……」（⌘+Enter）"
               rows="2"
             ></textarea>
             <div class="composer-footer">
-              <div class="composer-modes" id="composer-modes" role="group" aria-label="创作模式">
-                <button type="button" class="composer-mode-btn active" data-mode="author">创作建档</button>
-                <button type="button" class="composer-mode-btn" data-mode="simulate">分叉试演</button>
-                <button type="button" class="composer-mode-btn" data-mode="rule">规则草案</button>
+              <div class="composer-modes-wrap">
+                <div class="composer-modes" id="composer-modes" role="group" aria-label="创作模式">
+                  <button type="button" class="composer-mode-btn active" data-mode="author">续写设定</button>
+                  <button type="button" class="composer-mode-btn" data-mode="simulate">假设试演</button>
+                  <button type="button" class="composer-mode-btn" data-mode="rule">修订规律</button>
+                </div>
+                <button type="button" class="composer-prompt-toggle" id="btn-toggle-prompts" aria-expanded="false">· 示例 ▾</button>
               </div>
-              <div class="flex-row">
-                <span class="composer-billing" id="composer-billing"></span>
-                <button type="submit" class="btn-ms btn-ms-primary" style="padding: 5px 12px; font-size: 12px;" id="btn-send">
-                  生成提案
-                </button>
-              </div>
+              <button type="submit" class="composer-send-btn" id="btn-send" aria-label="生成提案" title="生成提案（⌘+Enter）">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 12.5V3.5M8 3.5L4.25 7.25M8 3.5L11.75 7.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
             </div>
           </form>
         </div>
@@ -111,19 +96,19 @@
 
       <div class="split-resizer" id="split-resizer" role="separator" aria-orientation="vertical" aria-label="调整左右工作区宽度" tabindex="0"></div>
 
-      <!-- Right Surface: Midnight Indigo World Observatory -->
+      <!-- Right Surface: Architectural Drafting Observatory -->
       <section class="observatory-pane ob-scope" aria-label="世界引擎观测台">
         <div id="perspective-banner-slot"></div>
 
         <div class="observatory-body">
           <div class="observatory-stage" id="observatory-stage"></div>
 
-          <!-- Collapsible Right-Edge Fact Provenance Inspector -->
-          <aside class="provenance-drawer" id="provenance-drawer" aria-label="事实溯源与属性检查"></aside>
+          <!-- On-Demand Right-Edge Fact Provenance Inspector (Collapsed by default) -->
+          <aside class="provenance-drawer collapsed" id="provenance-drawer" aria-label="事实溯源与属性检查"></aside>
         </div>
 
-        <!-- Bottom Dual-Track Causal Timeline Ribbon -->
-        <div class="bottom-timeline" id="bottom-timeline" aria-label="双轨因果时间轴"></div>
+        <!-- Collapsed Precision Scale Ruler / Expandable Dual-Track Timeline -->
+        <div class="bottom-timeline collapsed" id="bottom-timeline" aria-label="双轨因果时间轴"></div>
       </section>
     </main>
   </div>
@@ -144,7 +129,7 @@
   <dialog class="sg-dialog ob-scope" id="dialog-settings" aria-labelledby="dialog-settings-title">
     <div class="dialog-head">
       <div>
-        <h2 class="dialog-title" id="dialog-settings-title">AI 连接、任务绑定与推演预算</h2>
+        <h2 class="dialog-title" id="dialog-settings-title">AI 连接、外观主题与推演预算</h2>
         <div class="text-muted-ob">分开管理执行器与计费来源；未配置连接时本地编辑、图谱与已知行动结算保持完全可用</div>
       </div>
       <button type="button" class="icon-btn-dark" data-close-dialog aria-label="关闭弹窗">✕</button>

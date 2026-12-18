@@ -8,11 +8,6 @@
 .perspective-btn { padding-inline: 6px; }
 #active-world-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #btn-worlds { flex-shrink: 1; min-width: 0; }
-#btn-new-entity-quick { padding: 4px 9px; font-size: 11.5px; }
-#btn-send { padding: 5px 12px; font-size: 12px; }
-#ms-world-subtitle { font-size: 12px; }
-#ms-cursor-meta { font-size: 11px; }
-.graph-node { width: 208px; }
 .provenance-drawer { width: 280px; overflow: hidden; }
 .budget-fields { display: flex; gap: 16px; }
 .budget-fields label { flex: 1; display: grid; gap: 8px; }
@@ -21,11 +16,9 @@
 .startup-error { padding: 40px; color: var(--ms-text-primary); background: var(--ms-bg); }
 .startup-error button { margin-left: 12px; color: var(--canon-light); }
 @container (max-width: 402px) {
-  .brand-mark span { display: none; }
   .composer-footer > .flex-row { width: 100%; justify-content: space-between; }
 }
 @container (max-width: 300px) {
-  .brand-mark { display: none; }
   .perspective-btn { padding-inline: 4px; }
   #btn-worlds { padding-inline: 5px; }
 }

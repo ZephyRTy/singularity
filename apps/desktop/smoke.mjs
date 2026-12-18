@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 // Exercise a real sandboxed window. CI uses the packaged binary on both hosts.
 import { _electron } from 'playwright-core'
 import { strict as assert } from 'node:assert'
@@ -14,7 +15,7 @@ const binary = process.env.SINGULARITY_BINARY ||
   resolve('out', `Singularity-${process.platform}-${process.arch}`, executable)
 const profile = await mkdtemp(join(tmpdir(), 'singularity-test-'))
 const start = performance.now()
-let app
+let app, server
 try {
   const launch = () => _electron.launch({
     executablePath: packaged ? binary : createRequire(import.meta.url)('electron'),
@@ -26,16 +27,21 @@ try {
   const errors = []
   page.setDefaultTimeout(6000)
   page.on('pageerror', err => errors.push(err.message))
-  page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()) })
+  const checkConsole = msg => {
+    if (msg.type() !== 'error') return
+    if (msg.text().includes('Content Security Policy')) errors.push(msg.text())
+    else console.error(msg.text())
+  }
+  page.on('console',checkConsole)
   await page.locator('[data-node-id="lin"]').waitFor()
   const readyMs = Math.round(performance.now() - start)
   const info = await page.evaluate(() => window.singularity.describe())
   assert.equal(info.packaged, packaged)
-  assert.equal(info.mode, 'offline-preview')
+  assert.equal(info.mode, 'local-first')
   assert.equal(info.platform, process.platform)
   assert.deepEqual(await page.evaluate(() => [
     Object.keys(window.singularity), typeof require, typeof process, typeof window.ipcRenderer
-  ]), [['describe', 'worlds'], 'undefined', 'undefined', 'undefined'])
+  ]), [['describe', 'agent', 'worlds'], 'undefined', 'undefined', 'undefined'])
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     const { sandbox, contextIsolation, nodeIntegration } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences()
     return { sandbox, contextIsolation, nodeIntegration }
@@ -65,7 +71,7 @@ try {
   const theme = async (window, mode) => {
     await window.locator('html[data-theme="'+mode+'"]').waitFor()
     const label = await window.locator('#btn-theme-cycle').getAttribute('aria-label')
-    assert.ok(label.includes({light:'冷灰制图',dark:'午夜星图',split:'日夜双面'}[mode]))
+    assert.ok(label.includes({light:'稿纸制图',dark:'午夜星图',split:'日夜双面'}[mode]))
     const schemes = await window.evaluate(() => ['.ms-scope','.ob-scope'].map(selector =>
       getComputedStyle(document.querySelector(selector)).colorScheme))
     assert.deepEqual(schemes, mode==='split' ? ['light','dark'] : [mode,mode])
@@ -74,6 +80,11 @@ try {
     if (process.env.SINGULARITY_SHOTS) await window.screenshot({path: join(process.env.SINGULARITY_SHOTS, name+'.png')})
   }
   await theme(page,'light')
+  assert.equal(await page.locator('#btn-toggle-drawer').getAttribute('aria-pressed'),'false')
+  await page.locator('.timeline-ruler').waitFor()
+  await page.locator('#btn-toggle-prompts').click()
+  await page.locator('.quick-prompt-chip').first().waitFor()
+  await page.locator('#btn-toggle-prompts').click()
   await page.locator('#btn-theme-cycle').click()
   await theme(page,'dark')
   await capture(page,'demo-dark')
@@ -132,10 +143,20 @@ try {
   await split.press('End')
   assert.equal(await split.getAttribute('aria-valuenow'),'540')
   assert.equal(await page.locator('.local-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+  await page.locator('#provenance-drawer').waitFor({state:'hidden'})
+  await capture(page,'local-default')
+  await page.getByLabel('放大图谱').click()
+  await page.getByText('110%',{exact:true}).waitFor()
+  await page.getByText('居中',{exact:true}).click()
   await page.locator('#btn-toggle-drawer').click()
+  await page.locator('#provenance-drawer').waitFor()
+  await page.keyboard.press('Escape')
   await page.locator('#provenance-drawer').waitFor({state:'hidden'})
   await page.locator('[data-entity=lin]').press('Enter')
   assert.equal(await page.locator('.drawer-title').textContent(),'林')
+  assert.equal(await page.locator('.local-track').count(),0)
+  await page.getByLabel('展开时间轴').click()
+  assert.equal(await page.locator('.local-track').count(),2)
   await page.getByLabel('收起时间轴').click()
   assert.equal(await page.locator('.local-track').count(),0)
   await page.getByLabel('展开时间轴').click()
@@ -155,10 +176,11 @@ try {
   await page.locator('[data-theme-choice=light]').click()
   await page.getByLabel('关闭设置').click()
   await theme(page,'light')
+  await page.locator('.transfer-node.is-event').waitFor()
   await capture(page,'local-light')
   await page.locator('#btn-theme-cycle').click()
-  await page.getByRole('button', { name: '确认提交至试演' }).click()
-  await page.getByText('28 日', {exact:true}).waitFor()
+  await page.getByRole('button', { name: '确认落墨至试演' }).click()
+  await page.locator('[data-entity=lin]').getByText('28 日', {exact:true}).waitFor()
   if (process.env.SINGULARITY_SHOTS) {
     await page.screenshot({ path:join(process.env.SINGULARITY_SHOTS,'market.png') })
   }
@@ -167,7 +189,8 @@ try {
   app = await launch()
   const reopened = await app.firstWindow()
   reopened.setDefaultTimeout(6000)
-  await reopened.getByText('28 日', {exact:true}).waitFor()
+  reopened.on('console',checkConsole)
+  await reopened.locator('[data-entity=lin]').getByText('28 日', {exact:true}).waitFor()
   await theme(reopened,'dark')
   await reopened.getByRole('button',{name:'上一修订'}).click()
   await reopened.getByText('40 日',{exact:true}).waitFor()
@@ -180,7 +203,7 @@ try {
   await reopened.locator('[data-theme-choice=light]').click()
   await reopened.keyboard.press('Escape')
   await reopened.getByRole('tab', {name:'正史 r0'}).click()
-  await reopened.getByText('40 日', {exact:true}).waitFor()
+  await reopened.locator('[data-entity=lin]').getByText('40 日', {exact:true}).waitFor()
   const filePath = join(profile, '时间 集市.singularity')
   await app.evaluate(({dialog}, path) => {
     dialog.showSaveDialog = async () => ({canceled:false, filePath:path})
@@ -192,7 +215,7 @@ try {
   await reopened.getByText('导入为副本…').click()
   await reopened.waitForFunction(async () => (await window.singularity.worlds.list()).length === 2)
   await reopened.getByRole('tab', {name:'试演 r1'}).click()
-  await reopened.getByText('28 日', {exact:true}).waitFor()
+  await reopened.locator('[data-entity=lin]').getByText('28 日', {exact:true}).waitFor()
   reopened.on('pageerror', err => errors.push(err.message))
   const button = name => reopened.getByRole('button', {name, exact:true})
   const shot = async name => {
@@ -206,11 +229,53 @@ try {
     await reopened.locator('.title-chronicle').filter({hasText:name}).waitFor()
   }
   async function confirmTrial() {
-    await button('确认提交至试演').click()
+    await button('确认落墨至试演').click()
     await button('预览变更').waitFor()
   }
+  for (const [shortcut,view] of [['2','rules'],['3','timeline'],['4','wiki'],['5','compare'],['1','graph']]) {
+    await reopened.keyboard.press(shortcut)
+    await reopened.locator('[data-view="'+view+'"][aria-selected=true]').waitFor()
+    if (view==='compare') await reopened.getByText(/共同祖先/).waitFor()
+    await shot('workspace-'+view)
+  }
+  await button('从图谱新增实体').click()
+  await reopened.locator('[data-edit="0"]').getByLabel('名称').waitFor()
+  await button('移除').click()
+  await button('批量建档').click()
+  const source = '苏有 30 日寿命，向钟表行会报到。'
+  await reopened.getByLabel('设定原文').fill(source)
+  await button('+ 实体').click()
+  const edit = i => reopened.locator('[data-edit="'+i+'"]')
+  await edit(0).getByLabel('名称').fill('苏')
+  await button('+ 属性或关系').click()
+  await edit(1).getByLabel('取值').fill('30')
+  await edit(1).getByLabel('原文摘录').fill('苏有 30 日寿命')
+  await button('+ 属性或关系').click()
+  await edit(2).getByLabel('属性或关系').selectOption('memberOf')
+  await edit(2).getByLabel('依据').selectOption('inferred')
+  await button('预览变更').click()
+  const accept = button('确认落墨至试演')
+  await accept.waitFor()
+  assert.equal(await accept.isDisabled(),true)
+  await button('返回修改').click()
+  assert.equal(await reopened.getByLabel('设定原文').inputValue(),source)
+  await button('预览变更').click()
+  await reopened.getByLabel('确认推断 3').check()
+  await shot('draft')
+  await confirmTrial()
+  await reopened.locator('[data-entity]').filter({hasText:'苏'}).click()
+  await reopened.getByText('建档依据 · r2').waitFor()
+  assert.equal(await reopened.locator('.author-source').first().innerText(),source)
+  await shot('evidence')
+  await reopened.locator('.folio-archive-toggle').click()
+  assert.equal(await reopened.locator('.folio-history button').count(),2)
+  await button('上一修订').click()
+  await reopened.getByText(/历史只读/).waitFor()
+  assert.equal(await reopened.locator('.author-source').count(),0)
+  assert.equal(await reopened.locator('[data-entity]').count(),2)
   await createLocal('last-memory','最后的记忆')
   await button('预览变更').click()
+  await reopened.locator('#btn-toggle-drawer').click()
   await reopened.locator('[data-event=faded]').waitFor()
   assert.match(await reopened.locator('.local-diff').innerText(), /神力（派生）/)
   await shot('memory')
@@ -227,6 +292,7 @@ try {
   await reopened.locator('[name=option]').selectOption('1')
   await button('预览变更').click()
   await confirmTrial()
+  await reopened.locator('#btn-toggle-drawer').click()
   await reopened.locator('[data-event=mourned]').waitFor()
   await shot('sword')
   await createLocal('resonance','回声之海')
@@ -239,6 +305,28 @@ try {
     await button('预览变更').click()
     await confirmTrial()
   }
+  const city=reopened.locator('[data-entity]').filter({hasText:'城'})
+  const port=reopened.locator('[data-entity]').filter({hasText:'港'})
+  const box=await city.boundingBox()
+  await reopened.mouse.move(box.x+18,box.y+16)
+  await reopened.mouse.down()
+  await reopened.mouse.move(box.x+42,box.y+70,{steps:6})
+  await reopened.mouse.up()
+  assert.ok((await city.boundingBox()).y>box.y+40)
+  await button('居中').click()
+  assert.ok(Math.abs((await city.boundingBox()).y-box.y)<1)
+  await button('图谱连线').click()
+  await city.click()
+  await port.click()
+  assert.equal(await reopened.locator('.author-line').count(),1)
+  await reopened.getByLabel('设定原文').fill('城与港相连。')
+  await button('预览变更').click()
+  const draftPath=reopened.locator('.local-network path[stroke-dasharray]')
+  await draftPath.waitFor({state:'attached'})
+  assert.ok(await draftPath.evaluate(path=>path.getTotalLength()>0 && getComputedStyle(path).strokeDasharray!=='none'))
+  await button('舍弃').click()
+  await button('预览变更').waitFor()
+  assert.equal(await reopened.locator('.local-network svg text').count(),0)
   await button('建立关联').click()
   await button('预览变更').click()
   await confirmTrial()
@@ -253,11 +341,86 @@ try {
   await confirmTrial()
   await reopened.locator('.local-network g[aria-label="城 ↔ 港"], .local-network g[aria-label="港 ↔ 城"]').waitFor()
   await shot('empty')
+  await button('修订关系').click()
+  await reopened.locator('[name=operation]').selectOption('unlink')
+  await button('预览变更').click()
+  await confirmTrial()
+  assert.equal(await reopened.locator('.local-network svg text').textContent(),'关联')
+
+  const calls=[]
+  server=createServer(async (req,res)=>{
+    let raw=''
+    for await (const chunk of req) raw+=chunk
+    calls.push({path:req.url,auth:req.headers.authorization,body:JSON.parse(raw)})
+    if (calls.length===1) return // cancellation
+    const reply=calls.length===2 ? {kind:'clarify',question:'港口叫什么？',candidates:[]} :
+      {kind:'draft',assumptions:['港口单独建档'],edits:[{
+        command:{op:'create',type:'entity',ref:'@fog',name:'雾港'},basis:'inferred',evidence:[{messageId:'source',quote:'雾港'}]
+      }]}
+    res.setHeader('Content-Type','application/json')
+    res.end(JSON.stringify({status:'completed',output:[{type:'message',role:'assistant',
+      content:[{type:'output_text',text:JSON.stringify(reply)}]}]}))
+  })
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  await button('AI 整理设定').click()
+  await button('设置 AI 连接').click()
+  await shot('connections')
+  const base='http://127.0.0.1:'+server.address().port+'/v1'
+  await reopened.locator('[name=base]').fill(base)
+  await reopened.locator('[name=model]').fill('fixture')
+  await reopened.locator('[name=key]').fill('fake-key')
+  await button('使用 API').click()
+  await button('断开连接').waitFor()
+  const status=await reopened.evaluate(()=>window.singularity.agent.status())
+  assert.deepEqual(status,{kind:'api',model:'fixture',base,id:status.id,remembered:false})
+  await reopened.keyboard.press('Escape')
+  await reopened.locator('.ai-compose textarea').fill('海上有一座港口。')
+  await button('发送并整理').click()
+  for(let i=0;i<100&&!calls.length;i++) await new Promise(r=>setTimeout(r,25))
+  assert.equal(calls.length,1)
+  await button('取消整理').click()
+  await reopened.getByText(/E_CANCELLED/).waitFor()
+  await button('发送并整理').click()
+  await reopened.getByText('港口叫什么？').waitFor()
+  await reopened.locator('.ai-compose textarea').fill('海上有一座港口，名为雾港。')
+  await reopened.locator('.ai-compose input[type=checkbox]').check()
+  await shot('compose')
+  await button('发送并整理').click()
+  await reopened.locator('.author-line input[value=雾港]').first().waitFor()
+  assert.equal(calls.length,3)
+  for (const [i,{path,auth,body}] of calls.entries()) {
+    assert.equal(path,'/v1/responses')
+    assert.equal(auth,'Bearer fake-key')
+    assert.equal(body.store,false)
+    const context=JSON.parse(body.input[0].content[0].text)
+    assert.equal(context.entities.length,i===2?2:0)
+    for(const entity of context.entities) assert.deepEqual(Object.keys(entity).sort(),['id','name','type'])
+  }
+  assert.equal(await reopened.locator('.local-network [data-entity]').count(),2)
+  await reopened.locator('.author-line input[value=雾港]').first().fill('雾港城')
+  await button('预览变更').click()
+  await reopened.getByText('假设 · 港口单独建档').waitFor()
+  assert.equal(await accept.isDisabled(),true)
+  await reopened.getByLabel('确认推断 1').check()
+  await confirmTrial()
+  await reopened.locator('.local-network').getByText('雾港城',{exact:true}).waitFor()
+  await button('删除实体').click()
+  await reopened.locator('[name=entity]').selectOption({index:0})
+  await button('预览变更').click()
+  await shot('remove')
+  await confirmTrial()
+  assert.equal(await reopened.locator('.local-network [data-entity]').count(),2)
+  await reopened.locator('#btn-settings').click()
+  await button('断开连接').click()
+  await button('使用 API').waitFor()
+  assert.equal((await reopened.evaluate(()=>window.singularity.agent.status())).kind,'offline')
   assert.deepEqual(errors, [])
   const workingSetKiB = await app.evaluate(({app}) =>
     app.getAppMetrics().reduce((total, item) => total + item.memory.workingSetSize, 0))
   console.log({ ...info, readyMs, workingSetMiB: Math.round(workingSetKiB / 1024) })
 } finally {
+  server?.close()
+  server?.closeAllConnections()
   await app?.close()
   await rm(profile, { recursive: true, force: true, maxRetries: 3 })
 }
