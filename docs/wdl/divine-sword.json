@@ -1,0 +1,51 @@
+{
+  "key": "divine-sword",
+  "version": "1.0.0",
+  "name": "弑神之剑",
+  "defaultTickUnit": "日",
+  "model": {
+    "wdlVersion": "0.2",
+    "contextTypes": { "weapon": { "type": "string" } },
+    "entityTypes": { "deity": { "label": "神明" } },
+    "predicates": {
+      "alive": { "label": "在世", "subject": ["deity"], "value": { "type": "boolean" }, "cardinality": "one" },
+      "divine": { "label": "具有神性", "subject": ["deity"], "value": { "type": "boolean" }, "cardinality": "one" },
+      "regeneration": { "label": "自愈能力", "subject": ["deity"], "value": { "type": "boolean" }, "cardinality": "one" },
+      "mourned": { "label": "已被哀悼", "subject": ["deity"], "value": { "type": "boolean" }, "cardinality": "one" }
+    },
+    "eventTypes": {
+      "died": { "label": "神明陨落", "roles": { "god": ["deity"] }, "fields": {} },
+      "mourned": { "label": "天地同悲", "roles": { "god": ["deity"] }, "fields": {} }
+    },
+    "actions": {
+      "death": {
+        "label": "死亡", "operator": "set", "role": "god", "predicate": "alive",
+        "value": false, "requires": { "read": "alive", "of": "god" }, "emit": "died"
+      },
+      "mourn": {
+        "label": "哀悼", "operator": "set", "access": "rule", "role": "god",
+        "predicate": "mourned", "value": true, "emit": "mourned"
+      }
+    },
+    "rules": {
+      "divineImmortality": {
+        "label": "唯弑神之剑能破永生", "subject": "deity",
+        "condition": { "not": { "eq": [{ "context": "weapon" }, "godSlayerSword"] } },
+        "effect": { "prevent": "death" }
+      },
+      "divinity": {
+        "label": "神性永存", "subject": "deity",
+        "condition": "forever", "effect": { "property": "divine", "value": true }
+      },
+      "healing": {
+        "label": "在世时能够自愈", "subject": "deity",
+        "condition": { "read": "alive", "of": "self" },
+        "effect": { "grant": "regeneration" }
+      },
+      "lament": {
+        "label": "每次陨落均引发哀悼", "subject": "deity", "on": "died",
+        "condition": "forever", "effect": { "action": "mourn", "bind": { "god": "self" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Singularity WDL 0.1 / 0.2 — world_model.spec",
+  "type": "object", "additionalProperties": false,
+  "required": ["wdlVersion", "entityTypes", "predicates", "eventTypes", "actions"],
+  "properties": {
+    "wdlVersion": { "enum": ["0.1", "0.2"] },
+    "contextTypes": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/scalar" } },
+    "entityTypes": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/entity" } },
+    "predicates": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/predicate" } },
+    "eventTypes": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/event" } },
+    "actions": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/action" } },
+    "rules": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" } },
+    "views": { "type": "array", "items": { "$ref": "#/definitions/view" } }
+  },
+  "if": { "properties": { "wdlVersion": { "const": "0.1" } } },
+  "then": { "properties": { "contextTypes": false, "rules": { "additionalProperties": { "$ref": "#/definitions/legacyRule" } } } },
+  "else": { "properties": { "rules": { "additionalProperties": { "$ref": "#/definitions/rule" } } } },
+  "definitions": {
+    "id": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$", "not": { "enum": ["self", "it", "constructor", "prototype"] } },
+    "variable": { "anyOf": [{ "$ref": "#/definitions/id" }, { "enum": ["self", "it"] }] },
+    "label": { "type": "string", "minLength": 1 },
+    "ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/id" } },
+    "types": { "allOf": [{ "$ref": "#/definitions/ids" }, { "minItems": 1 }] },
+    "int": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "literal": { "anyOf": [{ "$ref": "#/definitions/int" }, { "type": ["string", "boolean"] }] },
+    "entity": {
+      "type": "object", "additionalProperties": false, "required": ["label"],
+      "properties": { "label": { "$ref": "#/definitions/label" } }
+    },
+    "scalar": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type": { "enum": ["integer", "boolean", "string"] },
+        "minimum": { "$ref": "#/definitions/int" }, "maximum": { "$ref": "#/definitions/int" },
+        "unit": { "$ref": "#/definitions/label" }
+      },
+      "if": { "properties": { "type": { "enum": ["boolean", "string"] } } },
+      "then": { "properties": { "minimum": false, "maximum": false, "unit": false } }
+    },
+    "predicate": {
+      "type": "object", "additionalProperties": false, "required": ["label", "subject", "cardinality"],
+      "properties": {
+        "label": { "$ref": "#/definitions/label" }, "subject": { "$ref": "#/definitions/types" },
+        "cardinality": { "enum": ["one", "many"] },
+        "target": { "$ref": "#/definitions/types" }, "value": { "$ref": "#/definitions/scalar" },
+        "coverage": { "enum": ["complete", "partial"] }, "derive": { "$ref": "#/definitions/expr" }
+      },
+      "oneOf": [
+        { "required": ["target"], "properties": { "value": false, "derive": false } },
+        { "required": ["value"], "properties": { "target": false, "coverage": false } }
+      ],
+      "if": { "required": ["derive"] }, "then": { "properties": { "cardinality": { "const": "one" } } }
+    },
+    "event": {
+      "type": "object", "additionalProperties": false, "required": ["label", "roles", "fields"],
+      "properties": {
+        "label": { "$ref": "#/definitions/label" },
+        "roles": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/types" } },
+        "fields": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/scalar" } }
+      }
+    },
+    "action": {
+      "type": "object", "additionalProperties": false, "required": ["label", "operator", "predicate", "emit"],
+      "properties": {
+        "label": { "$ref": "#/definitions/label" }, "operator": { "enum": ["transfer", "set"] },
+        "access": { "enum": ["intent", "rule"] }, "predicate": { "$ref": "#/definitions/id" },
+        "emit": { "$ref": "#/definitions/id" }, "requires": { "$ref": "#/definitions/expr" },
+        "role": { "$ref": "#/definitions/id" }, "value": { "$ref": "#/definitions/literal" }
+      },
+      "if": { "properties": { "operator": { "const": "set" } } },
+      "then": { "required": ["role", "value"] },
+      "else": { "properties": { "role": false, "value": false } }
+    },
+    "direction": { "enum": ["in", "out"] },
+    "traversal": {
+      "type": "object", "additionalProperties": false, "required": ["via", "direction"],
+      "properties": { "via": { "$ref": "#/definitions/id" }, "direction": { "$ref": "#/definitions/direction" } }
+    },
+    "forEach": {
+      "type": "object", "additionalProperties": false, "required": ["from", "via", "direction"],
+      "properties": {
+        "from": { "$ref": "#/definitions/id" }, "via": { "$ref": "#/definitions/id" },
+        "direction": { "$ref": "#/definitions/direction" }
+      }
+    },
+    "call": {
+      "type": "object", "additionalProperties": false, "required": ["action", "bind"],
+      "properties": {
+        "action": { "$ref": "#/definitions/id" },
+        "bind": { "type": "object", "propertyNames": { "$ref": "#/definitions/id" }, "additionalProperties": { "$ref": "#/definitions/variable" } }
+      }
+    },
+    "legacyRule": {
+      "type": "object", "additionalProperties": false, "required": ["label", "on", "forEach", "when", "then"],
+      "properties": {
+        "label": { "$ref": "#/definitions/label" }, "on": { "$ref": "#/definitions/id" },
+        "forEach": { "$ref": "#/definitions/forEach" },
+        "when": { "$ref": "#/definitions/expr" }, "then": { "$ref": "#/definitions/call" }
+      }
+    },
+    "persistent": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "constraint": { "const": "uniqueIdentity" },
+        "prevent": { "$ref": "#/definitions/id" }, "grant": { "$ref": "#/definitions/id" },
+        "property": { "$ref": "#/definitions/id" }, "value": { "$ref": "#/definitions/literal" }
+      },
+      "oneOf": [
+        { "required": ["constraint"], "maxProperties": 1 },
+        { "required": ["prevent"], "maxProperties": 1 },
+        { "required": ["grant"], "maxProperties": 1 },
+        { "required": ["property", "value"], "maxProperties": 2 }
+      ]
+    },
+    "rule": {
+      "type": "object", "additionalProperties": false, "required": ["label", "subject", "condition", "effect"],
+      "properties": {
+        "label": { "$ref": "#/definitions/label" }, "subject": { "$ref": "#/definitions/id" },
+        "condition": { "allOf": [
+          { "$ref": "#/definitions/expr" },
+          { "anyOf": [{ "type": ["boolean", "object"] }, { "const": "forever" }] }
+        ] },
+        "effect": {}, "on": { "$ref": "#/definitions/id" },
+        "forEach": { "$ref": "#/definitions/forEach" }
+      },
+      "if": { "required": ["on"] },
+      "then": { "properties": { "effect": { "$ref": "#/definitions/call" } } },
+      "else": { "properties": { "effect": { "$ref": "#/definitions/persistent" }, "forEach": false } }
+    },
+    "pair": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/definitions/expr" } },
+    "expr": {
+      "anyOf": [
+        { "$ref": "#/definitions/literal" },
+        {
+          "type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+          "properties": {
+            "before": { "$ref": "#/definitions/expr" }, "not": { "$ref": "#/definitions/expr" },
+            "eq": { "$ref": "#/definitions/pair" }, "gt": { "$ref": "#/definitions/pair" },
+            "context": { "$ref": "#/definitions/id" }, "active": { "$ref": "#/definitions/id" },
+            "during": { "$ref": "#/definitions/id" }, "within": { "$ref": "#/definitions/id" },
+            "exists": { "$ref": "#/definitions/traversal" }, "lt": { "$ref": "#/definitions/pair" },
+            "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/expr" } },
+            "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/expr" } },
+            "count": {
+              "type": "object", "additionalProperties": false, "required": ["via", "direction"],
+              "properties": {
+                "via": { "$ref": "#/definitions/id" }, "direction": { "$ref": "#/definitions/direction" },
+                "where": { "$ref": "#/definitions/expr" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["read", "of"],
+          "properties": { "read": { "$ref": "#/definitions/id" }, "of": { "$ref": "#/definitions/variable" } }
+        }
+      ]
+    },
+    "view": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["graph", "timeline"] }, "edges": { "$ref": "#/definitions/ids" },
+        "nodeFields": { "$ref": "#/definitions/ids" }, "events": { "$ref": "#/definitions/ids" }
+      },
+      "if": { "properties": { "kind": { "const": "graph" } } },
+      "then": { "required": ["edges", "nodeFields"], "properties": { "events": false } },
+      "else": { "required": ["events"], "properties": { "edges": false, "nodeFields": false } }
+    }
+  }
+}

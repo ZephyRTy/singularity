@@ -1,0 +1,74 @@
+{
+  "key": "last-memory",
+  "version": "1.0.0",
+  "name": "最后的记忆",
+  "defaultTickUnit": "日",
+  "model": {
+    "wdlVersion": "0.1",
+    "entityTypes": {
+      "person": { "label": "凡人" },
+      "deity": { "label": "神明" }
+    },
+    "predicates": {
+      "alive": {
+        "label": "在世", "subject": ["person"],
+        "value": { "type": "boolean" }, "cardinality": "one"
+      },
+      "remembers": {
+        "label": "记得", "subject": ["person"], "target": ["deity"],
+        "cardinality": "many", "coverage": "complete"
+      },
+      "power": {
+        "label": "神力", "subject": ["deity"],
+        "value": { "type": "integer", "minimum": 0 }, "cardinality": "one",
+        "derive": {
+          "count": {
+            "via": "remembers", "direction": "in",
+            "where": { "read": "alive", "of": "it" }
+          }
+        }
+      },
+      "present": {
+        "label": "仍存于世", "subject": ["deity"],
+        "value": { "type": "boolean" }, "cardinality": "one"
+      }
+    },
+    "eventTypes": {
+      "died": { "label": "死亡", "roles": { "person": ["person"] }, "fields": {} },
+      "faded": { "label": "消散", "roles": { "god": ["deity"] }, "fields": {} }
+    },
+    "actions": {
+      "die": {
+        "label": "死亡", "operator": "set", "access": "intent",
+        "role": "person", "predicate": "alive", "value": false,
+        "requires": { "read": "alive", "of": "person" },
+        "emit": "died"
+      },
+      "fade": {
+        "label": "消散", "operator": "set", "access": "rule",
+        "role": "god", "predicate": "present", "value": false,
+        "requires": { "read": "present", "of": "god" },
+        "emit": "faded"
+      }
+    },
+    "rules": {
+      "lastWitness": {
+        "label": "最后一位记忆者死亡",
+        "on": "died",
+        "forEach": { "from": "person", "via": "remembers", "direction": "out" },
+        "when": {
+          "all": [
+            { "read": "present", "of": "self" },
+            { "gt": [{ "before": { "read": "power", "of": "self" } }, 0] },
+            { "eq": [{ "read": "power", "of": "self" }, 0] }
+          ]
+        },
+        "then": { "action": "fade", "bind": { "god": "self" } }
+      }
+    },
+    "views": [
+      { "kind": "graph", "edges": ["remembers"], "nodeFields": ["alive", "power", "present"] },
+      { "kind": "timeline", "events": ["died", "faded"] }
+    ]
+  }
+}
