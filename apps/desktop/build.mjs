@@ -9,6 +9,7 @@ await bundle({
   target: 'node24',
   format: 'cjs',
   bundle: true,
+  loader: { '.sql': 'text' },
   external: ['electron']
 })
 await render({

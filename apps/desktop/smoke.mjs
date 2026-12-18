@@ -16,11 +16,12 @@ const profile = await mkdtemp(join(tmpdir(), 'singularity-test-'))
 const start = performance.now()
 let app
 try {
-  app = await _electron.launch({
+  const launch = () => _electron.launch({
     executablePath: packaged ? binary : createRequire(import.meta.url)('electron'),
     args: [...(packaged ? [] : ['.']), '--user-data-dir=' + profile, '--disable-background-networking'],
     timeout: 30000
   })
+  app = await launch()
   const page = await app.firstWindow()
   const errors = []
   page.setDefaultTimeout(6000)
@@ -34,7 +35,7 @@ try {
   assert.equal(info.platform, process.platform)
   assert.deepEqual(await page.evaluate(() => [
     Object.keys(window.singularity), typeof require, typeof process, typeof window.ipcRenderer
-  ]), [['describe'], 'undefined', 'undefined', 'undefined'])
+  ]), [['describe', 'worlds'], 'undefined', 'undefined', 'undefined'])
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     const { sandbox, contextIsolation, nodeIntegration } = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences()
     return { sandbox, contextIsolation, nodeIntegration }
@@ -89,6 +90,102 @@ try {
   await page.reload()
   await page.locator('[data-node-id="lin"]').waitFor()
   assert.equal(await page.locator('.graph-node.is-draft').count(), 0)
+  await page.locator('#btn-worlds').click()
+  await page.getByRole('button', { name: '创建本地世界' }).click()
+  const preview = page.getByRole('button', { name: '预览变更' })
+  await preview.waitFor()
+  assert.equal(await page.locator('[name=from]').inputValue(), 'lin')
+  assert.equal(await page.locator('[name=to]').inputValue(), 'guild')
+  await page.locator('input[name=amount]').fill('50')
+  await preview.click()
+  await page.getByText(/E_VALUE/).waitFor()
+  await page.locator('input[name=amount]').fill('12')
+  await preview.click()
+  await page.getByRole('button', { name: '确认提交至试演' }).click()
+  await page.getByText('28 日', {exact:true}).waitFor()
+  if (process.env.SINGULARITY_SHOTS) {
+    await page.screenshot({ path:join(process.env.SINGULARITY_SHOTS,'market.png') })
+  }
+  assert.deepEqual(errors, [])
+  await app.close()
+  app = await launch()
+  const reopened = await app.firstWindow()
+  reopened.setDefaultTimeout(6000)
+  await reopened.getByText('28 日', {exact:true}).waitFor()
+  await reopened.getByRole('button', {name:'正史 r0'}).click()
+  await reopened.getByText('40 日', {exact:true}).waitFor()
+  const filePath = join(profile, '时间 集市.singularity')
+  await app.evaluate(({dialog}, path) => {
+    dialog.showSaveDialog = async () => ({canceled:false, filePath:path})
+    dialog.showOpenDialog = async () => ({canceled:false, filePaths:[path]})
+  }, filePath)
+  await reopened.getByRole('button', {name:'世界库与归档'}).click()
+  await reopened.getByText('导出 .singularity…').click()
+  await reopened.getByText('归档已导出。').waitFor()
+  await reopened.getByText('导入为副本…').click()
+  await reopened.waitForFunction(async () => (await window.singularity.worlds.list()).length === 2)
+  await reopened.getByRole('button', {name:'试演 r1'}).click()
+  await reopened.getByText('28 日', {exact:true}).waitFor()
+  reopened.on('pageerror', err => errors.push(err.message))
+  const button = name => reopened.getByRole('button', {name, exact:true})
+  const shot = async name => {
+    if (process.env.SINGULARITY_SHOTS) await reopened.screenshot({path:join(process.env.SINGULARITY_SHOTS,name+'.png')})
+  }
+  async function createLocal(template, name) {
+    await button('世界库与归档').click()
+    await reopened.locator('[data-template="'+template+'"]').click()
+    if (template === 'last-memory') await shot('library')
+    await button('创建本地世界').click()
+    await reopened.locator('.title-chronicle').filter({hasText:name}).waitFor()
+  }
+  async function confirmTrial() {
+    await button('确认提交至试演').click()
+    await button('预览变更').waitFor()
+  }
+  await createLocal('last-memory','最后的记忆')
+  await button('预览变更').click()
+  await reopened.locator('[data-event=faded]').waitFor()
+  assert.match(await reopened.locator('.local-diff').innerText(), /神力（派生）/)
+  await shot('memory')
+  await confirmTrial()
+  assert.match(await reopened.locator('[data-entity=river]').innerText(), /否/)
+  await button('正史 r0').click()
+  await reopened.locator('[data-event=faded]').waitFor({state:'hidden'})
+  await createLocal('divine-sword','弑神之剑')
+  await button('预览变更').click()
+  await reopened.getByText(/E_PREVENTED/).waitFor()
+  await reopened.locator('[name=option]').selectOption('2')
+  await button('预览变更').click()
+  await reopened.getByText(/E_UNKNOWN/).waitFor()
+  await reopened.locator('[name=option]').selectOption('1')
+  await button('预览变更').click()
+  await confirmTrial()
+  await reopened.locator('[data-event=mourned]').waitFor()
+  await shot('sword')
+  await createLocal('resonance','回声之海')
+  await button('预览变更').click()
+  await confirmTrial()
+  assert.equal(await reopened.getByText('5 弦',{exact:true}).count(),2)
+  await createLocal('empty-world','空白世界')
+  for (const name of ['城','港']) {
+    await reopened.locator('[name=newName]').fill(name)
+    await button('预览变更').click()
+    await confirmTrial()
+  }
+  await button('建立关联').click()
+  await button('预览变更').click()
+  await confirmTrial()
+  assert.equal(await reopened.locator('.local-network svg text').textContent(),'关联')
+  await button('建立关联').click()
+  const from = reopened.locator('[name=from]')
+  const to = reopened.locator('[name=to]')
+  const first = await from.inputValue()
+  await from.selectOption(await to.inputValue())
+  await to.selectOption(first)
+  await button('预览变更').click()
+  await confirmTrial()
+  await reopened.locator('.local-network g[aria-label="城 ↔ 港"], .local-network g[aria-label="港 ↔ 城"]').waitFor()
+  await shot('empty')
   assert.deepEqual(errors, [])
   const workingSetKiB = await app.evaluate(({app}) =>
     app.getAppMetrics().reduce((total, item) => total + item.memory.workingSetSize, 0))

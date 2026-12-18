@@ -1,0 +1,125 @@
+{
+  "data": {
+    "format": 1,
+    "source": "9bfc3e39-41ff-47e2-836e-87d17cffa89e",
+    "model": {
+      "entityTypes": {
+        "person": {
+          "label": "人物"
+        },
+        "guild": {
+          "label": "行会"
+        }
+      },
+      "predicates": {
+        "timeCredit": {
+          "label": "可交易寿命",
+          "subject": [
+            "person",
+            "guild"
+          ],
+          "value": {
+            "type": "integer",
+            "minimum": 0,
+            "unit": "日"
+          },
+          "cardinality": "one"
+        },
+        "memberOf": {
+          "label": "隶属于",
+          "subject": [
+            "person"
+          ],
+          "target": [
+            "guild"
+          ],
+          "cardinality": "many"
+        }
+      },
+      "eventTypes": {
+        "timePaid": {
+          "label": "支付寿命",
+          "roles": {
+            "from": [
+              "person",
+              "guild"
+            ],
+            "to": [
+              "person",
+              "guild"
+            ]
+          },
+          "fields": {
+            "amount": {
+              "type": "integer",
+              "minimum": 1,
+              "unit": "日"
+            }
+          }
+        }
+      },
+      "actions": {
+        "payTime": {
+          "label": "支付时间",
+          "operator": "transfer",
+          "predicate": "timeCredit",
+          "emit": "timePaid"
+        }
+      },
+      "views": [
+        {
+          "kind": "graph",
+          "edges": [
+            "memberOf"
+          ],
+          "nodeFields": [
+            "timeCredit"
+          ]
+        },
+        {
+          "kind": "timeline",
+          "events": [
+            "timePaid"
+          ]
+        }
+      ],
+      "wdlVersion": "0.2"
+    },
+    "seed": {
+      "name": "时间集市",
+      "person": "林",
+      "guild": "钟表行会",
+      "belief": 100,
+      "credit": 40,
+      "treasury": 10
+    },
+    "heads": {
+      "canon": "6b332236-5d86-4d80-8751-74ef44e58274",
+      "trial": "b6101c7f-1745-407e-9f72-026192b1ab64"
+    },
+    "history": [
+      {
+        "rev": "6b332236-5d86-4d80-8751-74ef44e58274",
+        "parent": null,
+        "branch": "canon",
+        "tick": 0,
+        "action": {
+          "kind": "create"
+        },
+        "at": "2026-12-18T06:37:06.871Z"
+      },
+      {
+        "rev": "b6101c7f-1745-407e-9f72-026192b1ab64",
+        "parent": "6b332236-5d86-4d80-8751-74ef44e58274",
+        "branch": "trial",
+        "tick": 1,
+        "action": {
+          "kind": "pay",
+          "amount": 12
+        },
+        "at": "2026-12-18T06:37:07.588Z"
+      }
+    ]
+  },
+  "sha256": "c03453356479aa9bf77a6b204849abefca32a610c38f2aa40d737b0ca24d7c52"
+}

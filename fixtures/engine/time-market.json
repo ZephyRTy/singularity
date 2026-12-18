@@ -1,0 +1,5 @@
+{
+  "seed": { "name": "时间集市", "person": "林", "guild": "钟表行会", "credit": 40, "treasury": 10, "belief": 100 },
+  "payment": { "kind": "pay", "amount": 12 },
+  "expected": { "credit": 28, "treasury": 22, "belief": 100, "tick": 1, "event": "timePaid" }
+}

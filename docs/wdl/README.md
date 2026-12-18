@@ -334,7 +334,7 @@ node --test docs/reference/model.test.mjs docs/wdl/wdl.test.mjs
 
 ### 示例调用
 
-从仓库根目录用 Node.js 的 ES 模块模式运行下列代码。模型来自随附的已验证模板。inspect 只读查询，preview 返回独立快照。两者均可用 active 查看持续规则是否成立。下面的 context 模拟宿主已核实武器的结果，保存在命令的独立字段中，不能混入 args。
+从仓库根目录用 Node.js 的 ES 模块模式运行下列代码。模型来自随附的已验证模板。inspect 只读查询，preview 返回独立快照、有序事件 events 和基础属性写入列表 writes。每条写入包含 event（本次预览内的事件序号）、subject、predicate 和 value。派生值与持续效果仅在查询时计算。两者均可用 active 查看持续规则是否成立。下面的 context 模拟宿主已核实武器的结果，保存在命令的独立字段中，不能混入 args。
 
 ```js
 import pack from './docs/wdl/divine-sword.json' with {type:'json'};

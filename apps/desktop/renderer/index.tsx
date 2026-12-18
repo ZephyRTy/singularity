@@ -5,6 +5,7 @@ import type { DesktopAPI, RuntimeInfo } from '@singularity/contracts'
 import { TEMPLATES } from '../../../prototype/data.js'
 import '../../../prototype/styles.css'
 import './desktop.css'
+import { LocalLibrary, LocalWorkbench, resume } from './worlds'
 
 declare global {
   interface Window { singularity: DesktopAPI }
@@ -55,6 +56,7 @@ function Manuscript({ mac }: { mac: boolean }) {
         <strong id="ms-world-subtitle" />
         <div className="text-muted-ms mono" id="ms-cursor-meta"/>
       </div>
+      <button className="btn-ms btn-ms-primary" onClick={() => document.getElementById('btn-worlds')?.click()}>本地世界</button>
       <button className="btn-ms btn-ms-ghost" id="btn-new-entity-quick">+ 手动建档</button>
     </div>
     <div className="manuscript-feed" id="manuscript-feed" role="log" aria-live="polite"/>
@@ -90,16 +92,19 @@ function Observatory() {
   </section>
 }
 
-function Library() {
+type LibraryProps = { worlds: Awaited<ReturnType<DesktopAPI['worlds']['list']>> }
+function Library({ worlds }: LibraryProps) {
   return <dialog className="sg-dialog ob-scope" id="dialog-worlds" aria-labelledby="library-title">
     <div className="dialog-head">
       <div>
         <h2 className="dialog-title" id="library-title">世界库与模板</h2>
-        <div className="text-muted-ob">在当前窗口切换演示世界。关闭应用后修改会丢失，暂不支持归档。</div>
+        <div className="text-muted-ob">选择本地世界后将离开演示，未保存的演示内容会重置。</div>
       </div>
       <button className="icon-btn-dark" data-close-dialog aria-label="关闭世界库">✕</button>
     </div>
     <div className="dialog-body" id="dialog-worlds-body">
+      <LocalLibrary worlds={worlds}/>
+      <strong>演示模板 · 修改不保存</strong>
       <div className="dialog-grid">
         {TEMPLATES.map(template => <button key={template.key} className="template-item" data-switch-world={template.key}>
           <div className="flex-between">
@@ -149,7 +154,7 @@ function Settings({ info }: { info: RuntimeInfo }) {
   </dialog>
 }
 
-function Workbench({ info }: { info: RuntimeInfo }) {
+function Workbench({ info, worlds }: { info: RuntimeInfo } & LibraryProps) {
   return <>
     <div className="app-shell" id="app" data-platform={info.platform}>
       <Toolbar/>
@@ -160,7 +165,7 @@ function Workbench({ info }: { info: RuntimeInfo }) {
         <Observatory/>
       </main>
     </div>
-    <Library/>
+    <Library worlds={worlds}/>
     <Settings info={info}/>
     <div className="toast-stack" id="toast-stack" role="status" aria-live="polite"/>
   </>
@@ -169,7 +174,13 @@ function Workbench({ info }: { info: RuntimeInfo }) {
 const root = createRoot(document.getElementById('root')!)
 async function bootstrap() {
   const info = await window.singularity.describe()
-  flushSync(() => root.render(<Workbench info={info}/>))
+  const worlds = await window.singularity.worlds.list()
+  const initial = await resume(worlds)
+  if (initial) {
+    root.render(<LocalWorkbench initial={initial} info={info} worlds={worlds}/>)
+    return
+  }
+  flushSync(() => root.render(<Workbench info={info} worlds={worlds}/>))
   // The prototype controller binds to the mounted view slots once per window.
   await import('../../../prototype/app.js')
 }

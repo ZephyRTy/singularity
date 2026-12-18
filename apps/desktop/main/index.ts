@@ -1,3 +1,4 @@
+import { bindWorlds } from './worlds'
 import { app, BrowserWindow, ipcMain, net, protocol, session } from 'electron'
 import squirrelStartup from 'electron-squirrel-startup'
 import { join } from 'node:path'
@@ -32,9 +33,10 @@ async function start() {
       webviewTag: false, devTools: !app.isPackaged
     }
   })
+  bindWorlds(win)
   const contents = win.webContents
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  contents.on('will-navigate', event => event.preventDefault())
+  contents.on('will-navigate', event => { if (event.url !== entry) event.preventDefault() })
   contents.on('will-attach-webview', event => event.preventDefault())
   ipcMain.handle(runtimeChannel, (event, ...args): RuntimeInfo => {
     const frame = event.senderFrame

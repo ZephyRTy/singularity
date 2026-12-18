@@ -6,9 +6,9 @@ export function rendererFile(url: string): string | undefined {
 }
 
 export function authorizeQuery(
-  fromWindow: boolean, mainFrame: boolean, url: string | undefined, args: unknown[]
+  fromWindow: boolean, mainFrame: boolean, url: string | undefined, args: unknown[], expected = 0
 ): void {
-  if (!fromWindow || !mainFrame || url !== entry || args.length !== 0) {
+  if (!fromWindow || !mainFrame || url !== entry || args.length !== expected) {
     throw new Error('E_FORBIDDEN')
   }
 }

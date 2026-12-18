@@ -1,4 +1,5 @@
 // 设计验证夹具，只覆盖一个 transfer 算子和关键存储约束。
+import { settle } from '../../packages/world-engine/src/settle.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -61,30 +62,8 @@ function fixture(pack = template, seed = null) {
     propose('r1','alt','r0',[cmd]);
     const model = JSON.parse(db.prepare(`SELECT spec FROM world_model m JOIN revision r
         ON r.world_id=m.world_id AND r.model_id=m.id WHERE r.world_id='w' AND r.id='r0'`).get().spec);
-    const action = model.actions[cmd.action];
-    assert.equal(action.operator, 'transfer');
-    const eventType = model.eventTypes[action.emit];
-    const resource = model.predicates[action.predicate];
-    const { minimum, unit } = eventType.fields.amount;
-    assert.equal(unit, resource.value.unit);
-    if (!Number.isSafeInteger(amount) || amount < minimum || cmd.from === cmd.to) throw Error('invalid transfer');
-    const rows = state('r0',0);
-    for (const role of ['from', 'to']) {
-      const entity = rows.find(r => r.kind === 'entity' && r.record_id === cmd[role]);
-      assert.ok(entity && eventType.roles[role].includes(entity.type_key) && resource.subject.includes(entity.type_key));
-    }
-    const event = { record_id:'e1', kind:'event', type_key:action.emit, valid_from:1,
-                    payload:json({ from:cmd.from, to:cmd.to, amount, causes:[] }) };
-    const changes = [event];
-    for (const [account, delta] of [[cmd.from,-amount],[cmd.to,amount]]) {
-      const facts = rows.filter(r => r.kind === 'fact' && r.type_key === action.predicate && r.subject_id === account && r.holder_id === null);
-      assert.equal(facts.length, 1);
-      const old = facts[0];
-      const next = JSON.parse(old.payload) + delta;
-      if (!Number.isSafeInteger(next) || next < resource.value.minimum) throw Error('insufficient credit');
-      changes.push({ ...old, valid_to:1 },
-                   { ...old, record_id:old.record_id + '-next', valid_from:1, payload:json(next), event_id:event.record_id });
-    }
+    const { changes } = settle({wdlVersion:'0.2', ...model}, state('r0',0),
+      {action:cmd.action, args:{from:cmd.from, to:cmd.to, amount}}, 1, 'e1');
     commit('r1',1,'engine',changes);
   }
   return { db, state, head, propose, commit, simulate, run };
@@ -111,7 +90,7 @@ test('分叉后支付 12 日，余额守恒，保留旧日状态、正史与行�
 
 test('行会以为林有 100 日，实际余额不能支付 50 日', () => {
   const { simulate, head } = fixture();
-  assert.throws(() => simulate(50), /insufficient credit/);
+  assert.throws(() => simulate(50), /E_VALUE/);
   assert.equal(head('alt'),'r0');
 });
 

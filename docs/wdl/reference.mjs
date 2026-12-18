@@ -338,7 +338,7 @@ export function preview(model,snapshot,command,limit = 128) {
   const {actions,eventTypes,predicates} = model;
   const {view,state,rules,triggers,evaluate,checkConflicts,authorize,overlay,completeNeighbors}
     = runtime(model,snapshot,command.context);
-  const events = [];
+  const events = [], writes = [];
   const pending = [{action:command.action, args:command.args, cause:null}];
   while (pending.length) {
     const {action,args,cause,rule} = pending.shift();
@@ -355,6 +355,7 @@ export function preview(model,snapshot,command,limit = 128) {
       check(known(overlay(prior,id,a.predicate),a.predicate) === undefined,'E_PROTECTED',a.predicate);
       scalar(value,predicates[a.predicate].value,a.predicate);
       if (!Object.hasOwn(state.values,id)) Object.defineProperty(state.values,id,{value:{},enumerable:true});
+      writes.push({event:events.length+1, subject:id, predicate:a.predicate, value});
       state.values[id][a.predicate] = value;
     };
     if (a.operator === 'set') {
@@ -391,5 +392,5 @@ export function preview(model,snapshot,command,limit = 128) {
       }
     }
   }
-  return {state,events,...view};
+  return {state,events,writes,...view};
 }
