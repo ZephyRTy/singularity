@@ -1,0 +1,42 @@
+{
+  "key": "resonance",
+  "version": "1.0.0",
+  "name": "回声之海",
+  "defaultTickUnit": "脉冲",
+  "model": {
+    "entityTypes": { "mind": { "label": "意识" } },
+    "predicates": {
+      "attunesTo": {
+        "label": "感应到",
+        "subject": ["mind"],
+        "target": ["mind"],
+        "cardinality": "many"
+      },
+      "resonance": {
+        "label": "共鸣强度",
+        "subject": ["mind"],
+        "value": { "type": "integer", "minimum": 0, "unit": "弦" },
+        "cardinality": "one"
+      }
+    },
+    "eventTypes": {
+      "echo": {
+        "label": "共鸣传递",
+        "roles": { "from": ["mind"], "to": ["mind"] },
+        "fields": { "amount": { "type": "integer", "minimum": 1, "unit": "弦" } }
+      }
+    },
+    "actions": {
+      "resonate": {
+        "label": "传递共鸣",
+        "operator": "transfer",
+        "predicate": "resonance",
+        "emit": "echo"
+      }
+    },
+    "views": [
+      { "kind": "graph", "edges": ["attunesTo"], "nodeFields": ["resonance"] },
+      { "kind": "timeline", "events": ["echo"] }
+    ]
+  }
+}
