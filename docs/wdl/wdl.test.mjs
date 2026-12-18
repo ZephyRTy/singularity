@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import Ajv from 'ajv';
 import {compile,inspect,preview,unknown} from './reference.mjs';
 
 const read = file => JSON.parse(readFileSync(new URL(file,import.meta.url),'utf8'));
@@ -13,12 +13,9 @@ const start = () => ({
   edges:{remembers:[['lin','moon'],['yu','moon'],['lin','river']]}
 });
 const death = person => ({action:'die',args:{person}});
-const require = createRequire(import.meta.url);
-let Ajv;
-try { Ajv = require('ajv'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
 
-test('Schema 接受三个模型，拒绝多重表达式、错误值域、未知算子和版本', {skip:!Ajv && '需要 Ajv'}, () => {
-  const valid = new Ajv().compile(read('model.schema.json'));
+test('Schema 接受三个模型，拒绝多重表达式、错误值域、未知算子和版本', () => {
+  const valid = new Ajv({strictTypes:false}).compile(read('model.schema.json'));
   for (const m of [memory(),legacy('time-market'),legacy('resonance')]) assert.ok(valid(m), JSON.stringify(valid.errors));
   for (const edit of [
     m => {m.rules.lastWitness.when.not = true;},
@@ -139,8 +136,8 @@ const heaven = () => ({
 });
 const slay = (weapon = 'godSlayerSword') => ({action:'death',args:{god:'moon'},context:{weapon}});
 
-test('0.2 Schema 区分两种效果，拒绝缺少条件、拼错 forever、混用版本和多个效果', {skip:!Ajv && '需要 Ajv'}, () => {
-  const valid = new Ajv().compile(read('model.schema.json'));
+test('0.2 Schema 区分两种效果，拒绝缺少条件、拼错 forever、混用版本和多个效果', () => {
+  const valid = new Ajv({strictTypes:false}).compile(read('model.schema.json'));
   assert.ok(valid(sword()), JSON.stringify(valid.errors));
   for (const edit of [
     m => { delete m.rules.healing.condition; },
@@ -302,7 +299,7 @@ test('forever 身份唯一性使用世界内身份，拒绝重名身份及未知
   const m = sword(), s = heaven();
   m.predicates.identity = {label:'神名',subject:['deity'],cardinality:'one',value:{type:'string'}};
   m.rules.distinct = {label:'神名唯一',subject:'deity',condition:'forever',effect:{constraint:'uniqueIdentity'}};
-  if (Ajv) assert.equal(new Ajv().compile(read('model.schema.json'))(m),true);
+  assert.equal(new Ajv({strictTypes:false}).compile(read('model.schema.json'))(m),true);
   assert.throws(() => inspect(m,s),{code:'E_UNKNOWN'});
   s.values.moon.identity = s.values.sun.identity = '光';
   assert.throws(() => inspect(m,s),{code:'E_CONFLICT',at:'distinct/moon/sun'});

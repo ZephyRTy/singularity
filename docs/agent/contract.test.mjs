@@ -2,22 +2,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import Ajv from 'ajv';
 import {preview} from '../wdl/reference.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const schema = JSON.parse(read('response.schema.json'));
 const examples = [...read('runtime.md').matchAll(/```json\n([\s\S]+?)\n```/g)].map(m => JSON.parse(m[1]));
 const [plan, mixed] = examples;
-const require = createRequire(import.meta.url);
-let Ajv;
-try { Ajv = require('ajv'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
-const validator = Ajv && new Ajv();
-const author = validator?.compile(schema);
-const planner = validator?.compile({...schema, $ref:'#/definitions/plan'});
-const needsSchema = {skip: !Ajv && '结构校验需要 Ajv'};
+const validator = new Ajv({strictTypes:false});
+const author = validator.compile(schema);
+const planner = validator.compile({...schema, $ref:'#/definitions/plan'});
 
-test('创作和规划使用不同协议入口，角色不能提交草案、检索或启动推演', needsSchema, () => {
+test('创作和规划使用不同协议入口，角色不能提交草案、检索或启动推演', () => {
   const tool = {kind:'tool',name:'facts',key:'lin'};
   for (const reply of [tool,mixed,mixed.draft,mixed.afterApproval,
     {kind:'answer',text:'40 日',recordIds:['b1']},
@@ -31,7 +27,7 @@ test('创作和规划使用不同协议入口，角色不能提交草案、检�
   }
 });
 
-test('工具不能覆盖分支或访问提交接口，行动不能自带审批或可信上下文', needsSchema, () => {
+test('工具不能覆盖分支或访问提交接口，行动不能自带审批或可信上下文', () => {
   assert.equal(author({kind:'tool',name:'facts',key:'lin',branchId:'main'}),false);
   assert.equal(author({kind:'tool',name:'commit',key:'p1'}),false);
   assert.equal(author({...mixed,approvedBy:'author'}),false);
@@ -43,7 +39,7 @@ test('工具不能覆盖分支或访问提交接口，行动不能自带审批�
   }
 });
 
-test('草案要求来源和认知主体，标量值与关系目标互斥', needsSchema, () => {
+test('草案要求来源和认知主体，标量值与关系目标互斥', () => {
   const draft = structuredClone(mixed.draft);
   draft.edits[0].command = {op:'create',ref:'@lin',type:'person',name:'林'};
   draft.edits[1].command = {op:'assert',subject:'@lin',predicate:'memberOf',target:'guild',holder:null};
@@ -61,7 +57,7 @@ test('草案要求来源和认知主体，标量值与关系目标互斥', needs
   }
 });
 
-test('试演要么指定行动，要么选择自主角色。后续请求不能自行绑定提案', needsSchema, () => {
+test('试演要么指定行动，要么选择自主角色。后续请求不能自行绑定提案', () => {
   const autonomous = {kind:'simulate',mode:'branch',ticks:1,actors:['lin']};
   assert.ok(author(autonomous));
   assert.equal(author({...autonomous,mode:'preview'}),false);

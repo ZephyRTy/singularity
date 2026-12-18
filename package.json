@@ -1,0 +1,24 @@
+{
+  "name": "singularity-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.32.0",
+  "engines": { "node": ">=24.14.1 <25" },
+  "scripts": {
+    "dev": "pnpm --filter singularity start",
+    "build": "pnpm --filter singularity build",
+    "package": "pnpm --filter singularity package",
+    "make": "pnpm --filter singularity make",
+    "typecheck": "tsc --noEmit",
+    "test:reference": "node scripts/reference-tests.mjs",
+    "test": "pnpm test:reference && vitest run",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "smoke": "pnpm --filter singularity smoke"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "ajv": "^8.17.1",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

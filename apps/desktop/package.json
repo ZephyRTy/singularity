@@ -1,0 +1,32 @@
+{
+  "name": "singularity",
+  "productName": "Singularity",
+  "version": "0.0.1",
+  "description": "世界观创作与因果推演工作台",
+  "author": "Singularity",
+  "private": true,
+  "main": "dist/main.cjs",
+  "scripts": {
+    "start": "pnpm build && electron .",
+    "build": "node build.mjs",
+    "package": "pnpm build && electron-forge package",
+    "make": "pnpm build && electron-forge make",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.10.0",
+    "@electron-forge/maker-dmg": "^7.10.0",
+    "@electron-forge/maker-squirrel": "^7.10.0",
+    "@singularity/contracts": "workspace:*",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "electron": "45.8.2",
+    "electron-squirrel-startup": "^1.0.1",
+    "@types/electron-squirrel-startup": "^1.0.2",
+    "esbuild": "^0.27.0",
+    "playwright-core": "^1.58.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^8.0.0"
+  }
+}
