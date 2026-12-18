@@ -1,7 +1,7 @@
 {
   "name": "singularity",
   "productName": "Singularity",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "世界观创作与因果推演工作台",
   "author": "Singularity",
   "private": true,

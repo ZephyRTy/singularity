@@ -1,3 +1,4 @@
+import { bindSplit, applyPalette, readStoredTheme, THEME_LABELS, THEME_ORDER } from './workbench.js';
 import { INITIAL_CONNECTIONS, TEMPLATES, createInitialWorlds } from './data.js';
 
 const VIEWS = [
@@ -11,6 +12,7 @@ const VIEWS = [
 const desktopPreview = document.getElementById('app').hasAttribute('data-platform');
 
 const state = {
+  theme: readStoredTheme(),
   worlds: createInitialWorlds(),
   activeWorldId: 'time-market',
   activeView: 'graph',
@@ -60,6 +62,7 @@ const el = {
   provenanceDrawer: document.getElementById('provenance-drawer'),
   bottomTimeline: document.getElementById('bottom-timeline'),
   btnToggleDrawer: document.getElementById('btn-toggle-drawer'),
+  btnThemeCycle: document.getElementById('btn-theme-cycle'),
   btnWorlds: document.getElementById('btn-worlds'),
   btnSettings: document.getElementById('btn-settings'),
   btnNewEntityQuick: document.getElementById('btn-new-entity-quick'),
@@ -70,6 +73,27 @@ const el = {
   toastStack: document.getElementById('toast-stack'),
   splitResizer: document.getElementById('split-resizer')
 };
+
+const THEME_ICONS = {
+  light: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3.1" stroke="currentColor" stroke-width="1.35"/><path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5M3.4 3.4L4.45 4.45M11.55 11.55L12.6 12.6M12.6 3.4L11.55 4.45M4.45 11.55L3.4 12.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  dark: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+  split: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.35"/><path d="M8 2.4A5.6 5.6 0 0 1 8 13.6Z" fill="currentColor"/></svg>`
+};
+
+function applyTheme(theme) {
+  const valid = applyPalette(theme);
+  state.theme = valid;
+  if (el.btnThemeCycle) {
+    el.btnThemeCycle.innerHTML = THEME_ICONS[valid];
+    el.btnThemeCycle.title = `切换界面主题（当前：${THEME_LABELS[valid]}）`;
+    el.btnThemeCycle.setAttribute('aria-label', `切换界面主题，当前${THEME_LABELS[valid]}`);
+  }
+  document.querySelectorAll('[data-theme-choice]').forEach(btn => {
+    const active = btn.dataset.themeChoice === valid;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
 
 function currentWorld() {
   return state.worlds[state.activeWorldId];
@@ -184,9 +208,14 @@ function renderTopbar() {
   }
 
   // Drawer toggle visual state
+  syncDrawerChrome();
+}
+
+function syncDrawerChrome() {
   el.provenanceDrawer.classList.toggle('collapsed', !state.drawerOpen);
   el.btnToggleDrawer.classList.toggle('active', state.drawerOpen);
   el.btnToggleDrawer.setAttribute('aria-pressed', String(state.drawerOpen));
+  requestAnimationFrame(fitGraph);
 }
 
 /* ================= LEFT PANE: CHRONICLE MANUSCRIPT ================= */
@@ -378,10 +407,10 @@ function renderObservatory() {
 /* View 1: Relationship Graph */
 // Keep the example graph visible when the drawer or split changes size.
 function fitGraph() {
-  if (!desktopPreview) return;
   const stage = document.getElementById('graph-stage');
   if (!stage) return;
   const viewport = stage.parentElement;
+  if (!viewport || viewport.clientWidth === 0) return;
   const nodes = [...stage.querySelectorAll('.graph-node')];
   const width = Math.max(610, ...nodes.map(n => n.offsetLeft + n.offsetWidth + 24));
   const height = Math.max(480, ...nodes.map(n => n.offsetTop + n.offsetHeight + 24));
@@ -400,7 +429,7 @@ function renderGraphView(w) {
     <div class="graph-viewport" id="graph-viewport">
       <!-- Subtle Astrolabe Background -->
       <svg class="astrolabe-bg" viewBox="0 0 900 560" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <g stroke="#9BA8BC" fill="none" stroke-width="0.9">
+        <g stroke="var(--ob-astrolabe-stroke)" fill="none" stroke-width="0.9">
           <circle cx="430" cy="250" r="130"/>
           <circle cx="430" cy="250" r="225" stroke-dasharray="4 6"/>
           <circle cx="430" cy="250" r="320" stroke-opacity="0.5"/>
@@ -420,10 +449,10 @@ function renderGraphView(w) {
         <svg class="graph-edges-svg" id="graph-edges-svg">
           <defs>
             <marker id="arrow-canon" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#68778E"/>
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--ob-edge-canon)"/>
             </marker>
             <marker id="arrow-trial" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#E0A045"/>
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--trial-dark)"/>
             </marker>
           </defs>
           ${renderEdgesSvg(visibleNodes, visibleEdges)}
@@ -490,7 +519,7 @@ function renderEdgesSvg(nodes, edges) {
       labelY = ctrlY;
     }
 
-    const stroke = edge.style === 'trial' ? '#E0A045' : '#68778E';
+    const stroke = edge.style === 'trial' ? 'var(--trial-dark)' : 'var(--ob-edge-canon)';
     const dash = edge.isDraft ? 'stroke-dasharray="5 4"' : '';
     const marker = edge.style === 'trial' ? 'url(#arrow-trial)' : 'url(#arrow-canon)';
     const labelW = Math.max(82, edge.label.length * 9 + 18);
@@ -498,8 +527,8 @@ function renderEdgesSvg(nodes, edges) {
     return `
       <g>
         <path d="M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}" fill="none" stroke="${stroke}" stroke-width="${edge.style === 'trial' ? 1.8 : 1.35}" ${dash} marker-end="${marker}"/>
-        <rect x="${labelX - labelW / 2}" y="${labelY - 10}" width="${labelW}" height="20" rx="4" fill="#182233" stroke="${edge.style === 'trial' ? 'rgba(224,160,69,0.48)' : '#26344B'}" stroke-width="1"/>
-        <text x="${labelX}" y="${labelY + 3.5}" text-anchor="middle" fill="${edge.style === 'trial' ? '#E0A045' : '#9BA8BC'}" font-size="10.5" font-family="Inter, sans-serif">${escapeHtml(edge.label)}</text>
+        <rect x="${labelX - labelW / 2}" y="${labelY - 11}" width="${labelW}" height="22" rx="4" fill="var(--ob-surface)" stroke="${edge.style === 'trial' ? 'var(--trial-dark-border)' : 'var(--ob-border)'}" stroke-width="1"/>
+        <text x="${labelX}" y="${labelY + 4}" text-anchor="middle" fill="${edge.style === 'trial' ? 'var(--trial-dark)' : 'var(--ob-text-secondary)'}" font-size="11.5" font-family="var(--font-sans)">${escapeHtml(edge.label)}</text>
       </g>
     `;
   }).join('');
@@ -556,10 +585,10 @@ function renderGraphNodeHtml(n, w, isTrialView) {
     w.perspective === 'author' || b.holderId === w.perspective
   );
   const beliefChip = visibleBeliefs.length > 0 ? `
-    <div class="node-belief-chip" data-select-node="${n.id}" title="点击查看角色信念与客观真相差异">
+    <button type="button" class="node-belief-chip" data-select-node="${n.id}" title="点击查看角色信念与客观真相差异">
       <span class="status-dot belief"></span>
       <span>${escapeHtml(visibleBeliefs[0].holderName)}以为：${escapeHtml(visibleBeliefs[0].value)}</span>
-    </div>
+    </button>
   ` : '';
 
   return `
@@ -619,6 +648,15 @@ function bindGraphInteractions(w) {
     });
     nodeEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      if (e.target.closest('.node-belief-chip')) {
+        e.stopPropagation();
+        state.selectedNodeId = id;
+        state.drawerOpen = true;
+        syncDrawerChrome();
+        renderProvenanceDrawer();
+        nodeEls.forEach(item => item.classList.toggle('selected', item === nodeEl));
+        return;
+      }
 
       // Connect mode creates relation proposal
       if (state.connectMode) {
@@ -693,10 +731,10 @@ function renderRulesView(w) {
   const activeOpt = r.sandboxOptions?.find(o => o.id === activeOptId) || r.sandboxOptions?.[0];
 
   const toneColors = {
-    canon: { stroke: '#36A88D', fill: 'rgba(54,168,141,0.12)', text: '#36A88D' },
-    trial: { stroke: '#E0A045', fill: 'rgba(224,160,69,0.12)', text: '#E0A045' },
-    belief: { stroke: '#B48CE2', fill: 'rgba(180,140,226,0.12)', text: '#B48CE2' },
-    danger: { stroke: '#DE6662', fill: 'rgba(222,102,98,0.14)', text: '#DE6662' }
+    canon: { stroke: 'var(--canon-dark)' },
+    trial: { stroke: 'var(--trial-dark)' },
+    belief: { stroke: 'var(--belief-dark)' },
+    danger: { stroke: 'var(--danger-dark)' }
   };
 
   const flowMap = Object.fromEntries((r.flowNodes || []).map(fn => [fn.id, fn]));
@@ -705,7 +743,7 @@ function renderRulesView(w) {
     <svg viewBox="0 0 820 285" style="width:100%;height:auto;display:block;background:var(--ob-bg);border-radius:var(--r-md);border:1px solid var(--ob-border);" aria-label="WDL 规则依赖图">
       <defs>
         <marker id="wdl-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9BA8BC"/>
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--ob-edge-canon)"/>
         </marker>
       </defs>
       ${(r.flowEdges || []).map(fe => {
@@ -720,9 +758,9 @@ function renderRulesView(w) {
         const my = (y1 + y2) / 2;
         return `
           <g>
-            <path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2 - 4} ${y2}" fill="none" stroke="#68778E" stroke-width="1.5" marker-end="url(#wdl-arrow)"/>
-            <rect x="${mx - 36}" y="${my - 10}" width="72" height="19" rx="4" fill="#182233" stroke="#26344B"/>
-            <text x="${mx}" y="${my + 3}" text-anchor="middle" fill="#9BA8BC" font-size="10.5" font-family="Inter, sans-serif">${escapeHtml(fe.label)}</text>
+            <path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2 - 4} ${y2}" fill="none" stroke="var(--ob-edge-canon)" stroke-width="1.5" marker-end="url(#wdl-arrow)"/>
+            <rect x="${mx - 38}" y="${my - 11}" width="76" height="22" rx="4" fill="var(--ob-surface)" stroke="var(--ob-border)"/>
+            <text x="${mx}" y="${my + 4}" text-anchor="middle" fill="var(--ob-text-secondary)" font-size="11.5" font-family="var(--font-sans)">${escapeHtml(fe.label)}</text>
           </g>
         `;
       }).join('')}
@@ -730,10 +768,10 @@ function renderRulesView(w) {
         const c = toneColors[fn.tone] || toneColors.canon;
         return `
           <g transform="translate(${fn.x}, ${fn.y})">
-            <rect width="216" height="68" rx="8" fill="#182233" stroke="${c.stroke}" stroke-width="1.35"/>
+            <rect width="216" height="68" rx="8" fill="var(--ob-surface)" stroke="${c.stroke}" stroke-width="1.35"/>
             <circle cx="15" cy="23" r="3.5" fill="${c.stroke}"/>
-            <text x="26" y="27" fill="#EAE8E1" font-size="12.5" font-weight="600" font-family="Inter, sans-serif">${escapeHtml(fn.title)}</text>
-            <text x="14" y="49" fill="#9BA8BC" font-size="11" font-family="JetBrains Mono, monospace">${escapeHtml(fn.sub)}</text>
+            <text x="26" y="27" fill="var(--ob-text-primary)" font-size="12.5" font-weight="600" font-family="var(--font-sans)">${escapeHtml(fn.title)}</text>
+            <text x="14" y="49" fill="var(--ob-text-secondary)" font-size="11.5" font-family="var(--font-mono)">${escapeHtml(fn.sub)}</text>
           </g>
         `;
       }).join('')}
@@ -894,8 +932,8 @@ function renderWikiView(w) {
 
               return `
                 <tr data-wiki-select="${n.id}" style="cursor:pointer;">
-                  <td><strong>${escapeHtml(n.name)}</strong></td>
-                  <td class="text-muted-ob">${escapeHtml(n.type)}</td>
+                  <td class="col-nowrap"><button type="button" class="wiki-entity-btn" data-wiki-select="${n.id}">${escapeHtml(n.name)}</button></td>
+                  <td class="text-muted-ob col-nowrap">${escapeHtml(n.type)}</td>
                   <td class="mono" style="color:${visible ? 'var(--ob-text-primary)' : 'var(--belief-dark)'};">${escapeHtml(factsStr)}</td>
                   <td>${beliefCell}</td>
                   <td class="text-muted-ob">${escapeHtml(derivedStr)}</td>
@@ -915,9 +953,9 @@ function renderWikiView(w) {
           <tbody>
             ${w.wikiCoverage.map(c => `
               <tr>
-                <td class="mono">${escapeHtml(c.predicate)}</td>
-                <td>${escapeHtml(c.cardinality)}</td>
-                <td><span class="badge badge-ob-neutral">${escapeHtml(c.coverage)}</span></td>
+                <td class="mono col-nowrap">${escapeHtml(c.predicate)}</td>
+                <td class="col-nowrap">${escapeHtml(c.cardinality)}</td>
+                <td class="col-nowrap"><span class="badge badge-ob-neutral">${escapeHtml(c.coverage)}</span></td>
                 <td class="text-muted-ob">${escapeHtml(c.note)}</td>
               </tr>
             `).join('')}
@@ -1082,21 +1120,23 @@ function renderProvenanceDrawer() {
 
       <div class="drawer-section">
         <div class="drawer-section-title"><span>因果与原文溯源链</span></div>
-        <div class="trace-list">
-          ${(node.provenance || []).map(tr => `
-            <div class="trace-item">
-              <span class="trace-id">${escapeHtml(tr.id)}</span>
-              <span class="trace-desc">${escapeHtml(tr.desc)}</span>
-            </div>
-          `).join('')}
-        </div>
+        ${visible ? `
+          <div class="trace-list">
+            ${(node.provenance || []).map(tr => `
+              <div class="trace-item">
+                <span class="trace-id">${escapeHtml(tr.id)}</span>
+                <span class="trace-desc">${escapeHtml(tr.desc)}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<div class="badge badge-ob-belief" style="white-space:normal;line-height:1.45;">受限视角裁剪：涉及私有客观数值的因果与原文溯源已隐藏，切回「作者客观」可查看完整证据链。</div>`}
       </div>
     </div>
   `;
 
   document.getElementById('btn-close-drawer')?.addEventListener('click', () => {
     state.drawerOpen = false;
-    renderTopbar();
+    syncDrawerChrome();
   });
 }
 
@@ -1150,9 +1190,9 @@ function renderBottomTimeline() {
 
       <div class="track-svg-wrap">
         <svg viewBox="0 0 1000 62" preserveAspectRatio="none" style="width:100%;height:62px;display:block;" aria-hidden="true">
-          <line x1="16" y1="18" x2="984" y2="18" stroke="#36A88D" stroke-width="2" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>
+          <line x1="16" y1="18" x2="984" y2="18" stroke="var(--canon-dark)" stroke-width="2" stroke-opacity="0.72" vector-effect="non-scaling-stroke"/>
           ${trial ? `
-            <path d="M 180 18 C 235 18, 255 46, 325 46 L 984 46" fill="none" stroke="#E0A045" stroke-width="2" stroke-opacity="0.82" vector-effect="non-scaling-stroke"/>
+            <path d="M 180 18 C 235 18, 255 46, 325 46 L 984 46" fill="none" stroke="var(--trial-dark)" stroke-width="2" stroke-opacity="0.82" vector-effect="non-scaling-stroke"/>
           ` : ''}
         </svg>
 
@@ -1581,6 +1621,18 @@ function openSettingsDialog() {
   el.dialogSettingsBody.innerHTML = `
     <div class="ob-panel flex-between">
       <div>
+        <strong style="font-size:13px;">界面外观主题</strong>
+        <div class="text-muted-ob">支持白昼统一浅色、夜间统一深色与经典日夜双面一键切换</div>
+      </div>
+      <div class="theme-switcher" role="group" aria-label="界面主题切换">
+        <button type="button" class="theme-opt-btn ${state.theme === 'light' ? 'active' : ''}" data-theme-choice="light" aria-pressed="${state.theme === 'light'}">浅色 · 冷灰制图</button>
+        <button type="button" class="theme-opt-btn ${state.theme === 'dark' ? 'active' : ''}" data-theme-choice="dark" aria-pressed="${state.theme === 'dark'}">深色 · 午夜星图</button>
+        <button type="button" class="theme-opt-btn ${state.theme === 'split' ? 'active' : ''}" data-theme-choice="split" aria-pressed="${state.theme === 'split'}">双面 · 经典对比</button>
+      </div>
+    </div>
+
+    <div class="ob-panel flex-between">
+      <div>
         <strong style="font-size:13px;">离线本地模式（Local-First）</strong>
         <div class="text-muted-ob">开启后禁用一切联网模型调用；手工建档、图谱、已知行动结算与归档保持 100% 可用</div>
       </div>
@@ -1661,6 +1713,13 @@ function openSettingsDialog() {
     </div>
   `;
 
+  el.dialogSettingsBody.querySelectorAll('[data-theme-choice]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.dataset.themeChoice);
+      showToast(`已切换至「${THEME_LABELS[state.theme]}」`, 'canon');
+    });
+  });
+
   document.getElementById('chk-offline')?.addEventListener('change', (e) => {
     state.offlineMode = e.target.checked;
     openSettingsDialog();
@@ -1722,12 +1781,25 @@ function bindGlobalEvents() {
     renderAll();
   });
 
-  // View tabs
+  // View tabs (click + WAI-ARIA roving tabindex ArrowLeft/ArrowRight)
   el.viewTabs.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-view]');
     if (!tab) return;
     state.activeView = tab.dataset.view;
     renderAll();
+  });
+  el.viewTabs.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tabs = [...el.viewTabs.querySelectorAll('[role="tab"]')];
+    const idx = tabs.findIndex(t => t.dataset.view === state.activeView);
+    if (idx < 0) return;
+    e.preventDefault();
+    const nextIdx = e.key === 'Home' ? 0
+      : e.key === 'End' ? tabs.length - 1
+      : (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    state.activeView = tabs[nextIdx].dataset.view;
+    renderAll();
+    el.viewTabs.querySelector(`[data-view="${state.activeView}"]`)?.focus();
   });
 
   // Tick steppers in cursor pill
@@ -1799,10 +1871,15 @@ function bindGlobalEvents() {
     }
   });
 
-  // Topbar buttons & dialogs
+  // React owns the desktop toolbar and settings, including theme state.
+  if (!desktopPreview) el.btnThemeCycle?.addEventListener('click', () => {
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(state.theme) + 1) % THEME_ORDER.length];
+    applyTheme(next);
+    showToast(`已切换至「${THEME_LABELS[next]}」`, 'canon');
+  });
   el.btnToggleDrawer.addEventListener('click', () => {
     state.drawerOpen = !state.drawerOpen;
-    renderTopbar();
+    syncDrawerChrome();
   });
   el.dialogWorldsBody.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-switch-world]');
@@ -1818,11 +1895,12 @@ function bindGlobalEvents() {
     showToast(`已切换至世界「${nw.name}」`, 'canon');
   });
   el.btnWorlds.addEventListener('click', openWorldsDialog);
-  el.btnSettings.addEventListener('click', desktopPreview ? () => el.dialogSettings.showModal() : openSettingsDialog);
+  if (!desktopPreview) el.btnSettings.addEventListener('click', openSettingsDialog);
   el.btnNewEntityQuick.addEventListener('click', createManualEntity);
 
   // Native <dialog> light-dismiss on backdrop click & close buttons
-  [el.dialogWorlds, el.dialogSettings].forEach(dlg => {
+  const dialogs = desktopPreview ? [el.dialogWorlds] : [el.dialogWorlds, el.dialogSettings];
+  dialogs.forEach(dlg => {
     dlg.addEventListener('click', (e) => {
       if (e.target === dlg || e.target.closest('[data-close-dialog]')) {
         dlg.close();
@@ -1842,32 +1920,8 @@ function bindGlobalEvents() {
     }
   });
 
-  function resizePane(width) {
-    const px = Math.min(540, Math.max(340, Math.round(width)));
-    document.documentElement.style.setProperty('--left-pane-width', px + 'px');
-    el.splitResizer.setAttribute('aria-valuenow', String(px));
-  }
-  el.splitResizer.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    resizePane(el.splitResizer.offsetLeft + (e.key === 'ArrowLeft' ? -12 : 12));
-  });
+  if (!desktopPreview) bindSplit(el.splitResizer);
 
-  // Resizable Split Pane
-  el.splitResizer.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    el.splitResizer.classList.add('dragging');
-    const onMove = (ev) => {
-      resizePane(ev.clientX);
-    };
-    const onUp = () => {
-      el.splitResizer.classList.remove('dragging');
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  });
 }
 
 function renderAll() {
@@ -1878,12 +1932,9 @@ function renderAll() {
   renderBottomTimeline();
 }
 
+if (!desktopPreview) applyTheme(state.theme);
 bindGlobalEvents();
-if (desktopPreview) {
-  new ResizeObserver(fitGraph).observe(el.observatoryStage);
-  new ResizeObserver(() => el.splitResizer.setAttribute('aria-valuenow', String(el.splitResizer.offsetLeft)))
-    .observe(document.querySelector('.manuscript-pane'));
-}
+new ResizeObserver(fitGraph).observe(el.observatoryStage);
 renderAll();
 requestAnimationFrame(() => {
   el.manuscriptFeed.scrollTop = el.manuscriptFeed.scrollHeight;

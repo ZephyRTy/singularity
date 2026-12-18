@@ -1,7 +1,7 @@
 import type { Projection, Proposal, Revision, Scalar, WorldView } from '@singularity/contracts'
 import { templateFor, type Template } from '../../../packages/templates/src'
 
-type Panel = { view:WorldView, preview?:Proposal }
+type Panel = { view:WorldView, preview?:Proposal, selected?:string }
 const nodeName = (p:Projection,id:string) => p.nodes.find(n=>n.id===id)?.name ?? id
 export function displayValue(t:Template,key:string,value:Scalar|null) {
   if (value === null) return '未知'
@@ -46,12 +46,32 @@ export function Changes({view,review}:{view:WorldView,review:Proposal}) {
   </div>
 }
 
-export function EventLog({view,preview}:Panel) {
+export function EventLog({view,preview,selected,close}:Panel & {close:()=>void}) {
+  const p = preview?.next ?? view
+  const node = p.nodes.find(n => n.id === selected)
   const t = templateFor(view.template)
   const events = [...(preview?.events ?? []),...view.events.slice().sort((a,b)=>b.tick-a.tick)]
-  return <aside className="provenance-drawer">
-    <div className="drawer-header"><strong>事件与因果 · {events.length}</strong></div>
-    <div className="drawer-body">
+  return <aside className="provenance-drawer" id="provenance-drawer" aria-label="事实溯源与属性检查">
+    <div className="drawer-header">
+      <strong className="drawer-title">{node?.name ?? '事件与因果 · '+events.length}</strong>
+      <button className="icon-btn-dark" onClick={close} aria-label="收起抽屉">✕</button>
+    </div>
+    <div className="drawer-body" key={node?.id}>
+      {node && <>
+        <section className="drawer-section">
+          <span className="text-muted-ob">{t.model.entityTypes[node.type]!.label} · {node.id}</span>
+          <strong>{preview ? '待审预览' : '客观事实'}</strong>
+          {Object.entries(node.values).map(([key,value]) => <div className="kv-row" key={key}>
+            <span className="kv-key">{t.model.predicates[key]!.label}{t.model.predicates[key]!.derive ? '（派生）' : ''}</span>
+            <span className="kv-val">{displayValue(t,key,value)}</span>
+          </div>)}
+          {p.links.filter(l=>l.from===node.id || l.to===node.id).map(l=>
+            <div key={[l.from,l.key,l.to].join('/')}>{nodeName(p,l.from)} → {t.model.predicates[l.key]!.label} → {nodeName(p,l.to)}</div>)}
+          {p.beliefs.filter(b=>b.subject===node.id).map(b=>
+            <div key={b.id} className="local-belief">{nodeName(p,b.holder)}认为其{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}</div>)}
+        </section>
+        <strong>事件与因果 · {events.length}</strong>
+      </>}
       {!events.length && <p className="text-muted-ob">当前版本尚无行动事件。</p>}
       {events.map(e=>{
         const spec=t.model.eventTypes[e.type]!
@@ -98,7 +118,7 @@ function positions(p:Projection,view:WorldView) {
   return {height,placed}
 }
 
-export function Graph({view,preview}:Panel) {
+export function Graph({view,preview,selected,inspect}:Panel & {inspect:(id:string)=>void}) {
   const t=templateFor(view.template)
   const p=preview?.next ?? view
   const {height,placed}=positions(p,view)
@@ -113,7 +133,7 @@ export function Graph({view,preview}:Panel) {
       {preview && <span className="legend-item"><span className="status-dot trial"/>待审变更</span>}
     </div>
     <svg className="astrolabe-bg" viewBox="0 0 600 600" aria-hidden="true">
-      <g fill="none" stroke="currentColor" strokeWidth=".9">
+      <g fill="none" stroke="var(--ob-astrolabe-stroke)" strokeWidth=".9">
         <circle cx="300" cy="300" r="125"/><circle cx="300" cy="300" r="210" strokeDasharray="4 6"/>
         <circle cx="300" cy="300" r="290"/><path d="M10 300H590 M300 10V590"/>
       </g>
@@ -136,7 +156,7 @@ export function Graph({view,preview}:Panel) {
             const pending = !existing.has(edgeKey(l.from,l.key,l.to)) || (reverse && !existing.has(edgeKey(l.to,l.key,l.from)))
             return <g key={i} aria-label={a.node.name+(reverse?' ↔ ':' → ')+b.node.name}>
               <path d={`M${x1},${a.y} C${control},${a.y} ${control},${b.y} ${x2},${b.y}`} fill="none"
-                stroke={pending?'var(--trial-dark)':'var(--ob-text-muted)'} strokeDasharray={pending?'5 4':undefined}
+                stroke={pending?'var(--trial-dark)':'var(--ob-edge-canon)'} strokeDasharray={pending?'5 4':undefined}
                 strokeWidth="1.4" markerStart={reverse?"url(#arrow)":undefined} markerEnd="url(#arrow)"/>
               <text x={a.side===b.side?(control*3+x1)/4:300} y={y-6} textAnchor="middle" fontSize="13"
                 fill="var(--ob-text-secondary)" stroke="var(--ob-bg)" strokeWidth="5" paintOrder="stroke">
@@ -148,17 +168,26 @@ export function Graph({view,preview}:Panel) {
         {placed.map(({node:n,side,y})=>{
           const old=view.nodes.find(item=>item.id===n.id)
           const belief=p.beliefs.find(b=>b.subject===n.id)
-          const changed=!old || old.name!==n.name || Object.keys(n.values).some(k=>old.values[k]!==n.values[k])
-          return <div key={n.id} data-entity={n.id} className={'graph-node '+(changed?'is-draft':'')}
+          const changed=!old || old.name!==n.name || Object.keys(n.values).some(k=>old.values[k]!==n.values[k]) ||
+            (belief && !view.beliefs.some(b=>b.id===belief.id && b.value===belief.value))
+          return <div key={n.id} data-entity={n.id} role="button" tabIndex={0}
+            aria-pressed={selected===n.id} onClick={()=>inspect(n.id)}
+            onKeyDown={event=>{
+              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); inspect(n.id) }
+            }}
+            className={'graph-node'+(changed?' is-draft':'')+(selected===n.id?' selected':'')}
             style={{top:y, left:placed.length===1?'32%':side?'64%':0}}>
-            {belief && <span className="node-belief-chip">{nodeName(p,belief.holder)}以为　{displayValue(t,belief.key,belief.value)}</span>}
+            {belief && <span className="node-belief-chip"><span>{nodeName(p,belief.holder)}以为</span><b>{displayValue(t,belief.key,belief.value)}</b></span>}
             <div className="node-top"><strong title={n.name} className="node-name">{n.name}</strong>
               <span className={'status-dot '+(changed?'trial':'canon')}/></div>
             <div className="node-type">{t.model.entityTypes[n.type]!.label} · {n.type}</div>
             {Object.keys(n.values).length>0 && <div className="node-metrics">
               {Object.entries(n.values).map(([key,value])=><div className="node-metric-row" key={key}>
                 <span className="node-metric-key">{t.model.predicates[key]!.label}</span>
-                <b className={'node-metric-val '+(old?.values[key]!==value?'changed':'')}>{displayValue(t,key,value)}</b>
+                <b className={'node-metric-val '+(old?.values[key]!==value?'changed':'')}>
+                  {old && old.values[key]!==value && <>{displayValue(t,key,old.values[key]??null)} → </>}
+                  {displayValue(t,key,value)}
+                </b>
               </div>)}
             </div>}
           </div>

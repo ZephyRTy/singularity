@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import type { Action, Branch, Proposal, RuntimeInfo, WorldView } from '@singularity/contracts'
 import { inputs, templates, intents, templateFor } from '../../../packages/templates/src'
 import { Graph, Changes, EventLog, describe, displayValue, orderedNodes } from './projection'
+import { Brand, SplitHandle, ToolbarControls } from './chrome'
 import './worlds.css'
 
 const api = window.singularity.worlds
@@ -86,9 +87,10 @@ export function LocalLibrary({ worlds, current }: {
         {templates.map(item => <button type="button" key={item.key} data-template={item.key}
           className="template-item" aria-pressed={key===item.key} onClick={() => setKey(item.key)}>
           <strong>{item.name}</strong><span>{item.defaultTickUnit} · {Object.values(item.model.entityTypes).map(e=>e.label).join(' / ')}</span>
+          <span className="mono">WDL {item.model.wdlVersion} · {intents(item).map(([,a])=>a.operator).join(' / ') || '手动建档'}</span>
         </button>)}
       </div>
-      <div className="text-muted-ob">{t.summary}　WDL {t.model.wdlVersion} · {intents(t).map(([,a])=>a.label).join('、') || '手动建档'}</div>
+      <div className="text-muted-ob">{t.summary}</div>
       <div key={key} className="local-fields">
         <label>世界名称<input name="name" required maxLength={48} defaultValue={t.name}/></label>
         {inputs(t).map(f => <label key={f.key}>{f.label}
@@ -191,9 +193,21 @@ export function LocalWorkbench({ initial, info, worlds }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
+  const [drawer, setDrawer] = useState(true)
+  const [selected, setSelected] = useState<string>()
+  const [tracks, setTracks] = useState(true)
   const atHead = view.heads[view.branch] === view.rev
   const version = (rev: string) => 'r' + view.history.findIndex(r => r.rev === rev)
   const next = review?.proposal.next
+
+  const locked = busy || !!review
+  // Step along the selected branch's own ancestry, including its fork point.
+  const revisions = new Map(view.history.map(r => [r.rev, r]))
+  const previous = revisions.get(view.rev)?.parent
+  let following = revisions.get(view.heads[view.branch]!)
+  while (following && following.parent !== view.rev) {
+    following = following.parent ? revisions.get(following.parent) : undefined
+  }
 
   async function run(work: () => Promise<void>) {
     if (busy) return
@@ -226,22 +240,35 @@ export function LocalWorkbench({ initial, info, worlds }: {
   return <div className="app-shell local-world" data-platform={info.platform}>
     <header className="topbar">
       <div className="topbar-left ms-scope">
-        <span className="brand-mark">Singularity</span>
-        <button className="world-switcher-btn" aria-label="世界库与归档" disabled={busy || !!review} onClick={() => dialog.current?.showModal()}>
+        <Brand/>
+        <button className="world-switcher-btn" aria-haspopup="dialog" aria-label="世界库与归档" disabled={busy || !!review} onClick={() => dialog.current?.showModal()}>
           <span id="active-world-name">{view.name}</span>⌄
         </button>
       </div>
       <div className="topbar-divider"/>
       <div className="topbar-right ob-scope">
-        <nav className="view-tabs" aria-label="切换分支">
-          {(['canon','trial'] as const).map(b => <button className="view-tab" key={b}
-            disabled={busy || !!review || !view.heads[b]} aria-selected={b === view.branch}
+        <nav className="view-tabs" role="tablist" aria-label="切换分支" onKeyDown={event => {
+          if (locked || !view.heads.trial || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
+          event.preventDefault()
+          const trial = event.key === 'End' || (event.key !== 'Home' && view.branch === 'canon')
+          event.currentTarget.querySelectorAll('button')[trial ? 1 : 0]?.focus()
+          go(trial ? 'trial' : 'canon')
+        }}>
+          {(['canon','trial'] as const).map(b => <button className="view-tab" role="tab" key={b} tabIndex={view.branch === b ? 0 : -1}
+            disabled={!!review || !view.heads[b]} aria-disabled={locked || !view.heads[b]} aria-selected={b === view.branch}
             onClick={() => go(b)}>{branchName[b]} {view.heads[b] && version(view.heads[b]!)}</button>)}
         </nav>
-        <span className={`cursor-pill mono ${view.branch === 'trial' ? 'is-trial' : ''}`}>
-          {branchName[view.branch]} {version(view.rev)} · {time(view.tick)}{!atHead && ' · 历史只读'}
-        </span>
-        <span className="legend-item"><span className="status-dot canon"/>本地保存</span>
+        <div className="topbar-right-controls">
+          <span className={'cursor-pill mono is-' + view.branch}>
+            <span className={'status-dot ' + view.branch}/>
+            <span>{branchName[view.branch]} {version(view.rev)} · {time(view.tick)}{!atHead && ' · 历史只读'}</span>
+            <button className="tick-step-btn" aria-label="上一修订" disabled={locked || !previous}
+              onClick={() => previous && go(view.branch,previous)}>‹</button>
+            <button className="tick-step-btn" aria-label="下一修订" disabled={locked || !following}
+              onClick={() => following && go(view.branch,following.rev)}>›</button>
+          </span>
+          <ToolbarControls drawer={drawer} onToggle={() => setDrawer(!drawer)}/>
+        </div>
       </div>
     </header>
     <main className="workbench">
@@ -256,7 +283,7 @@ export function LocalWorkbench({ initial, info, worlds }: {
             <h1 className="title-chronicle">{view.name} · {time(view.tick)}</h1>
             <p className="turn-narrative">{t.summary}</p>
             {view.beliefs.map(b=><div className="source-quote" key={b.id}>
-              <div className="source-quote-ref">角色信念 · {view.nodes.find(n=>n.id===b.holder)?.name}</div>
+              <div className="source-quote-ref is-belief">角色信念 · {view.nodes.find(n=>n.id===b.holder)?.name}</div>
               {view.nodes.find(n=>n.id===b.subject)?.name} 的{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}。
             </div>)}
           </article>
@@ -292,21 +319,31 @@ export function LocalWorkbench({ initial, info, worlds }: {
             <button className="btn-ms btn-ms-ghost" onClick={() => go(view.branch)}>刷新</button></div>}
         </div>
       </section>
-      <div className="topbar-divider"/>
+      <SplitHandle/>
       <section className="observatory-pane ob-scope">
         <div className="observatory-body">
-          <Graph view={view} preview={review?.proposal}/>
-          <EventLog view={view} preview={review?.proposal}/>
+          <Graph view={view} preview={review?.proposal} selected={drawer ? selected : undefined}
+            inspect={id => { setSelected(id); setDrawer(true) }}/>
+          {drawer && <EventLog view={view} preview={review?.proposal} selected={selected} close={() => setDrawer(false)}/>}
         </div>
-        <div className="bottom-timeline">
-          <strong>修订历史 · 选择版本回看</strong>
-          {(['canon','trial'] as const).map(b => <div key={b} className="local-track">
-            <span>{branchName[b]}</span>
-            {!view.heads[b] && <span className="text-muted-ob">首次确认试演后创建</span>}
-            {view.history.map((r,i) => r.branch === b && <button className="btn-ob btn-ob-ghost" key={r.rev}
-              aria-pressed={view.rev === r.rev} disabled={busy || !!review} onClick={() => go(b, r.rev)}>
-              r{i} · {time(r.tick)} · {describe(t,r.action)}
-            </button>)}
+        <div className={'bottom-timeline' + (tracks ? '' : ' collapsed')}>
+          <div className="timeline-ribbon-top">
+            <strong className="timeline-ribbon-title">双轨因果时间轴
+              <span className="text-muted-ob">{tracks ? '选择修订回看历史' : branchName[view.branch]+' '+version(view.rev)}</span>
+            </strong>
+            <button className="icon-btn-dark" aria-expanded={tracks} aria-label={tracks ? '收起时间轴' : '展开时间轴'}
+              onClick={() => setTracks(!tracks)}>{tracks ? '▾' : '▴'}</button>
+          </div>
+          {tracks && (['canon','trial'] as const).map(b => <div key={b} className={'local-track '+b}>
+            <span className="mono">{branchName[b]} {view.heads[b] && version(view.heads[b]!)}</span>
+            <div className="local-revisions">
+              {!view.heads[b] && <span className="text-muted-ob">首次确认试演后创建</span>}
+              {view.history.map((r,i) => r.branch === b && <button key={r.rev}
+                className={'track-node-btn' + (view.rev === r.rev ? ' active-'+b : '')}
+                aria-pressed={view.rev === r.rev} disabled={locked} onClick={() => go(b, r.rev)}>
+                <span className="track-node-dot"/>r{i} · {time(r.tick)} · {describe(t,r.action)}
+              </button>)}
+            </div>
           </div>)}
         </div>
       </section>

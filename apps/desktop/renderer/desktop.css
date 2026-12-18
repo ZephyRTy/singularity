@@ -13,13 +13,11 @@
 #ms-world-subtitle { font-size: 12px; }
 #ms-cursor-meta { font-size: 11px; }
 .graph-node { width: 208px; }
-.astrolabe-bg { opacity: .08; }
 .provenance-drawer { width: 280px; overflow: hidden; }
-.split-resizer:focus-visible { outline: 2px solid var(--canon-dark); z-index: 1; }
 .budget-fields { display: flex; gap: 16px; }
 .budget-fields label { flex: 1; display: grid; gap: 8px; }
 #dialog-settings { max-width: 590px; }
-#dialog-settings output, .template-item > .mono { color: var(--canon-dark); }
+#dialog-settings output, .dialog-grid .template-item > .mono { color: var(--canon-dark); }
 .startup-error { padding: 40px; color: var(--ms-text-primary); background: var(--ms-bg); }
 .startup-error button { margin-left: 12px; color: var(--canon-light); }
 @container (max-width: 402px) {
@@ -36,7 +34,15 @@
   .view-tab { padding-inline: 6px; }
   .topbar-right-controls { gap: 4px; }
 }
-@container (max-width: 697px) {
-  .view-tab { padding-inline: 4px; font-size: 11.5px; }
+@container (max-width: 750px) {
+  .view-tab { padding-inline: 5px; font-size: 11.5px; }
   .cursor-pill, .provider-pill { padding-inline: 5px; gap: 3px; font-size: 11px; }
+}
+
+#dialog-settings .theme-opt-btn { font-size: 12px; padding: 6px 9px; }
+#dialog-settings .budget-fields input { width: 100%; }
+@container (max-width: 670px) {
+  .view-tab { padding-inline: 4px; }
+  .topbar-right-controls { gap: 2px; }
+  .tick-step-btn { width: 20px; }
 }

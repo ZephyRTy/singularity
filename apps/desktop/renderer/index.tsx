@@ -6,6 +6,9 @@ import { TEMPLATES } from '../../../prototype/data.js'
 import '../../../prototype/styles.css'
 import './desktop.css'
 import { LocalLibrary, LocalWorkbench, resume } from './worlds'
+import { THEME_ORDER, readStoredTheme, setAppTheme, useTheme } from './theme'
+
+import { Brand, ToolbarControls, SplitHandle } from './chrome'
 
 declare global {
   interface Window { singularity: DesktopAPI }
@@ -15,14 +18,7 @@ function Toolbar() {
   return <header className="topbar">
     <div className="topbar-left ms-scope">
       <div className="topbar-brand-group">
-        <span className="brand-mark" title="Singularity">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" opacity=".45"/>
-            <circle cx="12" cy="12" r="3.4" fill="currentColor"/>
-            <path d="M12 2.5V6M12 18V21.5M2.5 12H6M18 12H21.5" stroke="currentColor" strokeWidth="1.5"/>
-          </svg>
-          <span>Singularity</span>
-        </span>
+        <Brand/>
         <button className="world-switcher-btn" id="btn-worlds" aria-haspopup="dialog">
           <span id="active-world-name" />⌄
         </button>
@@ -34,16 +30,7 @@ function Toolbar() {
       <nav className="view-tabs" id="view-tabs" role="tablist" aria-label="观测台视图"/>
       <div className="topbar-right-controls">
         <div className="cursor-pill" id="cursor-pill" />
-        <button className="provider-pill" id="btn-settings" aria-haspopup="dialog">
-          <span id="provider-dot" className="status-dot muted" />
-          <span id="provider-label">离线预览</span>
-        </button>
-        <button className="icon-btn-dark" id="btn-toggle-drawer" aria-label="切换溯源抽屉" title="切换溯源抽屉">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
-            <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/>
-            <path d="M10.25 2.5V13.5"/>
-          </svg>
-        </button>
+        <ToolbarControls/>
       </div>
     </div>
   </header>
@@ -56,7 +43,7 @@ function Manuscript({ mac }: { mac: boolean }) {
         <strong id="ms-world-subtitle" />
         <div className="text-muted-ms mono" id="ms-cursor-meta"/>
       </div>
-      <button className="btn-ms btn-ms-primary" onClick={() => document.getElementById('btn-worlds')?.click()}>本地世界</button>
+      <button className="btn-ms btn-ms-ghost" onClick={() => document.getElementById('btn-worlds')?.click()}>本地世界</button>
       <button className="btn-ms btn-ms-ghost" id="btn-new-entity-quick">+ 手动建档</button>
     </div>
     <div className="manuscript-feed" id="manuscript-feed" role="log" aria-live="polite"/>
@@ -120,6 +107,7 @@ function Library({ worlds }: LibraryProps) {
 }
 
 function Settings({ info }: { info: RuntimeInfo }) {
+  const theme = useTheme()
   const [actors, setActors] = useState(4)
   const [steps, setSteps] = useState(10)
   const [attempts, setAttempts] = useState(2)
@@ -128,16 +116,28 @@ function Settings({ info }: { info: RuntimeInfo }) {
     { label: '步数', value: steps, update: setSteps },
     { label: '每次规划最多请求', value: attempts, update: setAttempts }
   ]
-  return <dialog className="sg-dialog ob-scope" id="dialog-settings" aria-labelledby="settings-title">
+  return <dialog className="sg-dialog ob-scope" id="dialog-settings" aria-labelledby="settings-title"
+    onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
     <div className="dialog-head">
       <div>
-        <h2 className="dialog-title" id="settings-title">AI 连接与推演预算</h2>
+        <h2 className="dialog-title" id="settings-title">外观、AI 连接与推演预算</h2>
         <div className="text-muted-ob">Singularity {info.version} · {info.packaged ? '桌面版' : '开发版'} · 离线预览</div>
       </div>
-      <button className="icon-btn-dark" data-close-dialog aria-label="关闭设置">✕</button>
+      <button className="icon-btn-dark" onClick={event => event.currentTarget.closest('dialog')?.close()} aria-label="关闭设置">✕</button>
     </div>
     <div className="dialog-body" id="dialog-settings-body">
-      <p>当前使用内置示例生成提案，不发送网络请求，也不消耗订阅额度。</p>
+      <div className="flex-between">
+        <strong>界面主题</strong>
+        <div className="theme-switcher" role="group" aria-label="界面主题切换">
+          {THEME_ORDER.map(choice => <button type="button" key={choice}
+            className={`theme-opt-btn ${theme === choice ? 'active' : ''}`}
+            data-theme-choice={choice} aria-pressed={theme === choice}
+            onClick={() => setAppTheme(choice)}>
+            {choice === 'light' ? '浅色 · 冷灰制图' : choice === 'dark' ? '深色 · 午夜星图' : '双面 · 经典对比'}
+          </button>)}
+        </div>
+      </div>
+      <p>当前为离线模式。建档、图谱查询、行动结算和归档均在本机完成，不消耗订阅额度。</p>
       <div>{['Google Antigravity · agy', 'ChatGPT 官方订阅', 'OpenAI API / 兼容网关'].map(label =>
         <div className="kv-row" key={label}><span>{label}</span><span className="text-muted-ob">尚未接入</span></div>)}</div>
       <div className="flex-between">
@@ -160,8 +160,7 @@ function Workbench({ info, worlds }: { info: RuntimeInfo } & LibraryProps) {
       <Toolbar/>
       <main className="workbench">
         <Manuscript mac={info.platform === 'darwin'}/>
-        <div className="split-resizer" id="split-resizer" role="separator" tabIndex={0}
-          aria-orientation="vertical" aria-label="调整左右工作区宽度" aria-valuemin={340} aria-valuemax={540}/>
+        <SplitHandle/>
         <Observatory/>
       </main>
     </div>
@@ -173,11 +172,12 @@ function Workbench({ info, worlds }: { info: RuntimeInfo } & LibraryProps) {
 
 const root = createRoot(document.getElementById('root')!)
 async function bootstrap() {
+  setAppTheme(readStoredTheme())
   const info = await window.singularity.describe()
   const worlds = await window.singularity.worlds.list()
   const initial = await resume(worlds)
   if (initial) {
-    root.render(<LocalWorkbench initial={initial} info={info} worlds={worlds}/>)
+    root.render(<><LocalWorkbench initial={initial} info={info} worlds={worlds}/><Settings info={info}/></>)
     return
   }
   flushSync(() => root.render(<Workbench info={info} worlds={worlds}/>))
