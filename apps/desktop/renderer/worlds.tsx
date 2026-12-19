@@ -1,8 +1,8 @@
 import { ViewTabs, Ruler, Subview, lineage, type ViewKey } from './observatory'
-import { Composer } from './agent'
+import { Composer, Conversation, useConversation } from './agent'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { Action, Branch, Proposal, RuntimeInfo, WorldView } from '@singularity/contracts'
-import { inputs, templates, intents, templateFor } from '../../../packages/templates/src'
+import type { Action, Branch, FormSuggestion, Proposal, RuntimeInfo, WorldView } from '@singularity/contracts'
+import { inputs, templates, intents, localForms, templateFor } from '../../../packages/templates/src'
 import { Graph, Changes, EventLog, describe, displayValue, orderedNodes } from './projection'
 import { WorldSwitcher, SplitHandle, ToolbarControls } from './chrome'
 import { DraftEditor, DraftReview, newDraft, withEvidence } from './author'
@@ -52,8 +52,8 @@ function diagnostic(error: unknown) {
   return code + ' · ' + (messages[code] ?? '本机读写失败，请检查文件和可用空间。')
 }
 
-export function LocalLibrary({ worlds, current }: {
-  worlds: Awaited<ReturnType<typeof api.list>>, current?: WorldView
+export function LocalLibrary({ worlds, current, onOpen }: {
+  worlds: Awaited<ReturnType<typeof api.list>>, current?: WorldView, onOpen?:(view:WorldView)=>void
 }) {
   const [key, setKey] = useState('time-market')
   const t = templateFor(key)
@@ -67,7 +67,8 @@ export function LocalLibrary({ worlds, current }: {
       const result = await operation()
       if (result) {
         remember(result)
-        location.reload()
+        if (onOpen) onOpen(result)
+        else location.reload()
       }
     } catch (error) { setMessage(diagnostic(error)) }
     finally { setBusy(false) }
@@ -129,25 +130,6 @@ export function LocalLibrary({ worlds, current }: {
   </section>
 }
 
-function modes(view:WorldView) {
-  const t = templateFor(view.template)
-  const list = intents(t).filter(([,spec])=>{
-    const roles=t.model.eventTypes[spec.emit]!.roles
-    const candidates=(role:string)=>view.nodes.filter(n=>roles[role]!.includes(n.type))
-    if (!Object.keys(roles).every(role=>candidates(role).length)) return false
-    return !(roles.from && roles.to) || candidates('from').some(from=>candidates('to').some(to=>from.id!==to.id))
-  }).map(([key,spec]) => ({key,label:spec.label}))
-  if (t.authoring) {
-    list.push({key:'add',label:'新增实体'})
-    if (view.nodes.length > 1) list.push({key:'link',label:'建立关联'})
-  }
-  if (view.nodes.length) list.push({key:'revise',label:'修订档案'})
-  list.push({key:'author',label:'批量建档'},{key:'compose',label:'AI 整理设定'})
-  if (view.links.length) list.push({key:'relation',label:'修订关系'})
-  if (view.nodes.length) list.push({key:'remove',label:'删除实体'})
-  return list
-}
-
 function command(view:WorldView, mode:string, data:FormData):Action {
   const get = (name:string) => String(data.get(name))
   if (mode==='remove') return {kind:'remove',entity:get('entity')}
@@ -171,9 +153,9 @@ function command(view:WorldView, mode:string, data:FormData):Action {
   return {kind:'act',action:mode,args,...(data.has('option') ? {option:Number(get('option'))} : {})}
 }
 
-function ActionFields({view,mode}:{view:WorldView,mode:string}) {
+function ActionFields({view,mode,suggestion}:{view:WorldView,mode:string,suggestion?:FormSuggestion}) {
   const t = templateFor(view.template)
-  const [edgeIndex,setEdgeIndex] = useState(0)
+  const [edgeIndex,setEdgeIndex] = useState(suggestion?-1:0)
   const [unlink,setUnlink] = useState(false)
   const name = (id:string)=>{
     const text=view.nodes.find(n=>n.id===id)?.name
@@ -182,20 +164,22 @@ function ActionFields({view,mode}:{view:WorldView,mode:string}) {
   const options = (types?:string[])=>view.nodes.filter(n=>!types || types.includes(n.type))
     .map(n=><option key={n.id} value={n.id}>{name(n.id)}</option>)
   if (mode==='remove') return <>
-    <label>删除对象<select name="entity">{options()}</select></label>
+    <label>删除对象<select name="entity" required defaultValue={suggestion?'':undefined}>
+      {suggestion && <option value="">请选择</option>}{options()}</select></label>
     <p className="author-note">同时移除当前属性、关联和相关信念。旧稿和行动事件保留。</p>
   </>
   if (mode==='relation') {
-    const edge = view.links[edgeIndex]!
-    const spec = t.model.predicates[edge.key]!
+    const edge = view.links[edgeIndex]
+    const spec = edge && t.model.predicates[edge.key]
     return <>
-      <label style={{gridColumn:'1 / -1'}}>原关系<select name="edge" value={edgeIndex} onChange={e=>setEdgeIndex(Number(e.target.value))}>
+      <label style={{gridColumn:'1 / -1'}}>原关系<select name="edge" required value={edgeIndex<0?'':edgeIndex} onChange={e=>setEdgeIndex(e.target.value===''?-1:Number(e.target.value))}>
+        {suggestion && <option value="">请选择</option>}
         {view.links.map((l,i)=><option key={i} value={i}>{name(l.from)} → {t.model.predicates[l.key]!.label} → {name(l.to)}</option>)}
       </select></label>
       <label>操作<select name="operation" onChange={e=>setUnlink(e.target.value==='unlink')}>
         <option value="change">修改两端</option><option value="unlink">撤销关系</option>
       </select></label>
-      {!unlink && <>
+      {edge && spec && !unlink && <>
         <label>新起点<select key={'from'+edgeIndex} name="from" defaultValue={edge.from}>{options(spec.subject)}</select></label>
         <label>新终点<select key={'to'+edgeIndex} name="to" defaultValue={edge.to}>{options(spec.target)}</select></label>
       </>}
@@ -221,21 +205,23 @@ function ActionFields({view,mode}:{view:WorldView,mode:string}) {
     {Object.entries(event.roles).map(([key,types])=>{
       const options = orderedNodes(view).filter(n=>types.includes(n.type))
       return <label key={key}>{labels[key] ?? key}
-        <select name={key} required defaultValue={options[key==='to'?1:0]?.id}>
+        <select name={key} required defaultValue={suggestion ? suggestion.args[key] ?? '' : options[key==='to'?1:0]?.id}>
+          {suggestion && <option value="">请选择</option>}
           {options.map(n=><option value={n.id} key={n.id}>{name(n.id)}</option>)}
         </select>
       </label>
     })}
     {Object.entries(event.fields).map(([key,spec])=><label key={key}>数量（{spec.unit}）
-      <input name={key} type="number" min={spec.minimum} required defaultValue={t.amounts?.[mode] ?? 1}/>
+      <input name={key} type="number" min={spec.minimum} required defaultValue={suggestion ? suggestion.args[key] ?? '' : t.amounts?.[mode] ?? 1}/>
     </label>)}
-    {choice && <label>{choice.label}<select name="option">{choice.options.map((o,i)=>
+    {choice && <label>{choice.label}<select name="option" required defaultValue={suggestion?'':undefined}>
+      {suggestion && <option value="">请选择</option>}{choice.options.map((o,i)=>
       <option key={i} value={i}>{o.label}</option>)}</select></label>}
   </>
 }
 
-export function LocalWorkbench({ initial, info, worlds }: {
-  initial: WorldView, info: RuntimeInfo, worlds: Awaited<ReturnType<typeof api.list>>
+export function LocalWorkbench({ initial, info, worlds, composeText }: {
+  initial: WorldView, info: RuntimeInfo, worlds: Awaited<ReturnType<typeof api.list>>, composeText?:string
 }) {
   const [view, setView] = useState(initial)
   const [review, setReview] = useState<{ proposal: Proposal, target: Branch, action: Action }>()
@@ -243,9 +229,14 @@ export function LocalWorkbench({ initial, info, worlds }: {
   const [input, setInput] = useState(newDraft)
   const [confirmed, setConfirmed] = useState<number[]>([])
   const [draftBranch, setDraftBranch] = useState<Branch>(initial.heads.trial ? initial.branch : 'trial')
-  const [mode, setMode] = useState(modes(initial)[0]!.key)
+  const [mode, setMode] = useState('compose')
+  const [suggestion,setSuggestion]=useState<FormSuggestion>()
+  const chat=useConversation(view,composeText)
+  const [manuscript,setManuscript]=useState<string>()
+  const writing=mode==='compose' && manuscript!==undefined
   const time = (tick:number) => '第 ' + tick + ' ' + t.defaultTickUnit
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const busy=working || chat.pending
   const [error, setError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const [drawer, setDrawer] = useState(false)
@@ -255,6 +246,7 @@ export function LocalWorkbench({ initial, info, worlds }: {
   const [lastMode, setLastMode] = useState<string>()
   const history = lineage(view)
   const latest = history[0]!
+  const savedManuscript=latest.action.kind==='manuscript'?latest.action.text:undefined
   const editor = useRef<HTMLFormElement>(null)
   const inspect = (id:string) => {setSelected(id);setDrawer(true)}
   useEffect(()=>{
@@ -264,6 +256,14 @@ export function LocalWorkbench({ initial, info, worlds }: {
     window.addEventListener('keydown',close)
     return ()=>window.removeEventListener('keydown',close)
   },[])
+  function openForm(key:string,form?:FormSuggestion) {
+    if (busy || review || !atHead) return
+    setError('')
+    setLastMode(undefined)
+    setSuggestion(form)
+    setMode(key)
+    editor.current?.scrollTo(0,0)
+  }
   function editOnCanvas(from?:string,to?:string,key?:string) {
     if (busy || review || !atHead) return
     setLastMode(undefined)
@@ -292,6 +292,7 @@ export function LocalWorkbench({ initial, info, worlds }: {
   const needsConfirmation = review?.action.kind==='author' &&
     review.action.draft.edits.some((edit,i)=>edit.basis==='inferred' && !confirmed.includes(i))
   const locked = busy || !!review
+  const editableReview=review?.action.kind==='author' || review?.action.kind==='manuscript'
   // Step along the selected branch's own ancestry, including its fork point.
   const revisions = new Map(view.history.map(r => [r.rev, r]))
   const previous = revisions.get(view.rev)?.parent
@@ -314,20 +315,31 @@ export function LocalWorkbench({ initial, info, worlds }: {
     showArchive(false)
     setSelected(undefined)
     setInput(newDraft())
+    setManuscript(undefined)
+    chat.reset(!!review)
     setDraftBranch(result.heads.trial ? result.branch : 'trial')
     setReview(undefined)
-    setMode(modes(result)[0]!.key)
+    setMode('compose')
+    setSuggestion(undefined)
     setLastMode(undefined)
   }
   function go(branch: Branch, rev?: string) {
     if (view.branch===branch && view.rev===(rev ?? view.heads[branch]) && !error) return
     void run(async () => display(await api.read({ world:view.world, branch, rev })))
   }
+  function useAsSource(text:string) {
+    setManuscript(undefined)
+    chat.fill(text,'extract')
+    setMode('compose')
+    setError('')
+    editor.current?.scrollTo(0,0)
+  }
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (mode==='compose') return
+    if (mode==='compose' && !writing) return
     const form = new FormData(event.currentTarget)
-    const action = mode==='author' ? withEvidence(input) : command(view,mode,form)
+    const action:Action = writing ? {kind:'manuscript',text:manuscript} :
+      mode==='author' ? withEvidence(input) : command(view,mode,form)
     const target = form.get('target') === 'trial' ? 'trial' : view.branch
     void run(async () => {
       const proposal = await api.preview({ world:view.world, branch:target, rev:view.rev, action })
@@ -374,7 +386,9 @@ export function LocalWorkbench({ initial, info, worlds }: {
             </button>)}</div>}
           <article className="turn-block">
             <h1 className="chronicle-title title-chronicle">{view.name}</h1>
-            <p className="turn-narrative">{latest.action.kind==='author'?latest.action.text:t.summary}</p>
+            <p className="turn-narrative manuscript-text">{latest.action.kind==='author'?latest.action.text:savedManuscript ?? t.summary}</p>
+            {savedManuscript && atHead && !locked && manuscript===undefined && !chat.text && !input.draft.edits.length &&
+              <button className="btn-ms btn-ms-ghost" onClick={()=>useAsSource(savedManuscript)}>用作整理原文</button>}
             {!review && latest.action.kind!=='create' && <details className="folio-entry">
               <summary className="proposal-committed-summary">
                 <span className="flex-row"><span className="badge badge-ms-canon">已落墨</span>{describe(t,latest.action)}</span>
@@ -392,6 +406,10 @@ export function LocalWorkbench({ initial, info, worlds }: {
                 {view.nodes.find(n=>n.id===b.subject)?.name} 的{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}。</p>)}
             </details>}
           </article>
+          {atHead && !review && mode==='compose' && !writing &&
+            <Conversation view={view} chat={chat} openForm={form=>openForm(form.key,form)} canEdit={!input.draft.edits.length && !input.text}
+              write={text=>{setManuscript(text);editor.current?.scrollTo(0,0)}}
+              ready={draft=>{setInput(draft);setMode('author');setLastMode('compose');editor.current?.scrollTo(0,0)}}/>}
           {!atHead ? <button className="btn-ms btn-ms-primary" onClick={() => go(view.branch)}>返回分支最新版本</button>
           : review && next ? <div className="proposal-sheet status-pending">
             <div className="proposal-header">
@@ -400,7 +418,10 @@ export function LocalWorkbench({ initial, info, worlds }: {
             </div>
             {review.action.kind==='author' &&
               <DraftReview view={view} input={review.action} confirmed={confirmed} onConfirm={setConfirmed}/>}
-            {review.action.kind==='author' ? <details className="evidence-fold">
+            {review.action.kind==='manuscript' ? <>
+              <p className="turn-narrative author-source">{review.action.text}</p>
+              <p className="text-muted-ms">仅保存手稿，不改变图谱和世界时间。</p>
+            </> : review.action.kind==='author' ? <details className="evidence-fold">
               <summary>查看图谱差异 <span>展开 ▾</span></summary>
               <Changes view={view} review={review.proposal}/>
             </details> : <Changes view={view} review={review.proposal}/>}
@@ -411,10 +432,11 @@ export function LocalWorkbench({ initial, info, worlds }: {
               <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
                 await api.reject(review.proposal.id)
                 setReview(undefined)
-              })}>{review.action.kind==='author'?'返回修改':'舍弃'}</button>
-              {review.action.kind==='author' && <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
+              })}>{editableReview?'返回修改':'舍弃'}</button>
+              {editableReview && <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
                 await api.reject(review.proposal.id)
-                setInput(newDraft())
+                if (review.action.kind==='manuscript') setManuscript(undefined)
+                else setInput(newDraft())
                 setLastMode(undefined)
                 setReview(undefined)
               })}>舍弃</button>}
@@ -426,30 +448,41 @@ export function LocalWorkbench({ initial, info, worlds }: {
           onKeyDown={e=>{
             if(e.key==='Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !busy) {
               e.preventDefault()
-              if (mode==='compose') editor.current?.querySelector<HTMLButtonElement>('[data-compose]')?.click()
+              if (mode==='compose' && !writing) editor.current?.querySelector<HTMLButtonElement>('[data-compose]')?.click()
               else editor.current?.querySelector<HTMLButtonElement>('[type=submit]')?.click()
             }
           }} onSubmit={preview}>
-            <div className="composer-modes">
-              {modes(view).map(item=><button disabled={busy} key={item.key} type="button"
-                aria-pressed={mode===item.key} className={'composer-mode-btn ' + (mode===item.key?'active':'')}
-                onClick={()=>{setError('');setMode(item.key);setLastMode(undefined);editor.current?.scrollTo(0,0)}}>{item.label}</button>)}
-            </div>
-            {mode==='compose' ? <Composer view={view} input={input} change={setInput} busy={busy} setBusy={setBusy}
-              ready={draft=>{setInput(draft);setMode('author');setLastMode('compose');editor.current?.scrollTo(0,0)}}/> : <>
+            {mode==='compose' && !writing ? <Composer view={view} chat={chat} openForm={openForm}/> : <>
+            {mode!=='compose' && <div className="manual-heading">
+              <button type="button" className="usage-link" disabled={busy} onClick={()=>openForm('compose')}>返回对话</button>
+              <strong>{localForms(view).find(f=>f.key===mode)?.label}</strong>
+            </div>}
+            {writing && <div className="author-editor">
+              <label>AI 创作手稿<textarea rows={6} required maxLength={8192} value={manuscript}
+                onChange={e=>setManuscript(e.target.value)}/></label>
+              <div className="model-note">保存手稿不改图谱。提取实体需另行发送。</div>
+              <div className="model-actions">
+                <button type="button" className="btn-ms btn-ms-ghost" disabled={!manuscript.trim() || !!input.draft.edits.length || !!chat.text}
+                  title={chat.text?'输入框中有未发送的内容':''}
+                  onClick={()=>useAsSource(manuscript)}>用作整理原文</button>
+                <button type="button" className="btn-ms btn-ms-ghost" onClick={()=>setManuscript(undefined)}>舍弃并返回</button>
+              </div>
+            </div>}
             {mode==='author' && lastMode==='compose' && <span className="text-muted-ms" role="status">已整理 {input.draft.edits.length} 条设定，请核对原文和推断。</span>}
             {mode==='author' && <DraftEditor view={view} input={input} change={setInput}/>}
             <div className="local-fields">
-              {mode!=='author' && <ActionFields key={mode} view={view} mode={mode}/>}
+              {mode!=='author' && !writing && <ActionFields key={mode} view={view} mode={mode} suggestion={suggestion?.key===mode?suggestion:undefined}/>}
               <label>目标分支<select name="target" value={draftBranch}
                 onChange={event=>setDraftBranch(event.target.value==='trial'?'trial':'canon')}>
                 {view.branch === 'canon' && <option value="canon">正史</option>}
                 {(!view.heads.trial || view.branch === 'trial') && <option value="trial">{view.heads.trial ? '试演' : '新建试演分支'}</option>}
               </select></label>
+              {writing && <button type="submit" className="btn-ms btn-ms-primary" style={{alignSelf:'end',justifySelf:'end'}}
+                disabled={busy || !manuscript.trim()}>预览手稿</button>}
             </div>
-            <div className="composer-footer"><span className="composer-billing">本地预览 · 不消耗额度</span>
+            {!writing && <div className="composer-footer"><span className="composer-billing">本地预览 · 不消耗额度</span>
               <button type="submit" className="btn-ms btn-ms-primary" disabled={busy || (mode==='author' && !input.draft.edits.length)}>预览变更</button>
-            </div>
+            </div>}
             </>}
           {error && <div className="proposal-diagnostic" role="alert">{error}
             {error.startsWith('E_STALE') && <button className="btn-ms btn-ms-ghost" onClick={() => go(view.branch)}>刷新</button>}</div>}

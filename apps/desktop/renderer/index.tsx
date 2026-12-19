@@ -1,8 +1,8 @@
-import { Connections } from './agent'
+import { Connections, useConnection } from './agent'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import type { DesktopAPI, RuntimeInfo } from '@singularity/contracts'
+import type { DesktopAPI, RuntimeInfo, WorldView } from '@singularity/contracts'
 import { TEMPLATES } from '../../../prototype/data.js'
 import '../../../prototype/styles.css'
 import './desktop.css'
@@ -32,27 +32,29 @@ function Toolbar() {
   </header>
 }
 
-function Manuscript({ mac }: { mac: boolean }) {
+function Manuscript({ mac, compose, toggle }: { mac:boolean, compose:boolean, toggle?:()=>void }) {
   return <section className="manuscript-pane ms-scope" aria-label="编年手稿创作区">
     <div className="manuscript-feed" id="manuscript-feed" role="log" aria-live="polite"/>
     <div className="manuscript-composer">
-      <div className="quick-prompts hidden" id="quick-prompts"/>
-      <form className="composer-open" id="composer-form">
-        <textarea id="composer-input" className="composer-textarea" rows={2} aria-label="输入世界设定"
-          placeholder={`继续书写世界设定，或假设试演（${mac ? '⌘' : 'Ctrl'}+Enter）`}/>
+      {toggle && <div className="demo-mode">
+        <span>{compose?'演示世界 · 仅带入原文，暂不发送':'演示预览不会调用 AI。'}</span>
+        <button type="button" className="usage-link" onClick={toggle}>{compose?'切回演示':'进入创作'}</button>
+      </div>}
+      <div hidden={compose}><div className="quick-prompts hidden" id="quick-prompts"/></div>
+      <form className="composer-open" id="composer-form" data-compose-local={compose || undefined}>
+        <textarea id="composer-input" className="composer-textarea" rows={2} aria-label="输入世界设定" maxLength={8192}
+          placeholder={compose?'写下世界设定，下一步选择或创建本地世界…':`继续书写世界设定，或假设试演（${mac ? '⌘' : 'Ctrl'}+Enter）`}/>
         <div className="composer-footer">
-          <div className="composer-modes-wrap">
-            <div className="composer-modes" id="composer-modes" role="group" aria-label="创作模式">
-              <button type="button" className="composer-mode-btn active" data-mode="author">续写设定</button>
-              <button type="button" className="composer-mode-btn" data-mode="simulate">假设试演</button>
-              <button type="button" className="composer-mode-btn" data-mode="rule">修订规律</button>
-            </div>
+          {compose && <span className="composer-billing">下一步选择本地世界</span>}
+          <div hidden={compose} className={compose?undefined:'composer-modes-wrap'}>
+            <span className="composer-billing">演示预览</span>
             <button type="button" className="composer-prompt-toggle" id="btn-toggle-prompts" aria-expanded="false">· 示例 ▾</button>
           </div>
-          <button type="submit" className="composer-send-btn" id="btn-send" aria-label="生成提案" title="生成提案">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <button type="submit" id="btn-send" className={compose?'btn-ms btn-ms-primary':'composer-send-btn'}
+            aria-label={compose?'进入创作':'生成提案'} title={compose?'选择本地世界':'生成提案'}>
+            {compose?'进入创作 →':<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 12.5V3.5M8 3.5L4.25 7.25M8 3.5L11.75 7.25" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
+            </svg>}
           </button>
         </div>
       </form>
@@ -71,18 +73,19 @@ function Observatory() {
   </section>
 }
 
-type LibraryProps = { worlds: Awaited<ReturnType<DesktopAPI['worlds']['list']>> }
-function Library({ worlds }: LibraryProps) {
+type LibraryProps = { worlds: Awaited<ReturnType<DesktopAPI['worlds']['list']>>, onOpen?:(view:WorldView)=>void }
+function Library({ worlds, onOpen }: LibraryProps) {
   return <dialog className="sg-dialog ob-scope" id="dialog-worlds" aria-labelledby="library-title">
     <div className="dialog-head">
       <div>
-        <h2 className="dialog-title" id="library-title">世界库与模板</h2>
+        <h2 className="dialog-title" id="library-title">{onOpen?'选择本地世界':'世界库与模板'}</h2>
+        {onOpen && <div className="text-muted-ob">打开或创建世界后可继续编辑原文，点击「发送」才会调用 AI。</div>}
         <div className="text-muted-ob">选择本地世界后将离开演示，未保存的演示内容会重置。</div>
       </div>
       <button className="icon-btn-dark" data-close-dialog aria-label="关闭世界库">✕</button>
     </div>
     <div className="dialog-body" id="dialog-worlds-body">
-      <LocalLibrary worlds={worlds}/>
+      <LocalLibrary worlds={worlds} onOpen={onOpen}/>
       <strong>演示模板 · 修改不保存</strong>
       <div className="dialog-grid">
         {TEMPLATES.map(template => <button key={template.key} className="template-item" data-switch-world={template.key}>
@@ -145,17 +148,21 @@ function Settings({ info }: { info: RuntimeInfo }) {
   </dialog>
 }
 
-function Workbench({ info, worlds }: { info: RuntimeInfo } & LibraryProps) {
+function Workbench({ info, worlds, onOpen }: { info: RuntimeInfo } & LibraryProps) {
+  const connection=useConnection()
+  const [preview,setPreview]=useState('')
+  const compose=connection.kind!=='offline' && connection.id!==preview
   return <>
     <div className="app-shell" id="app" data-platform={info.platform}>
       <Toolbar/>
       <main className="workbench">
-        <Manuscript mac={info.platform === 'darwin'}/>
+        <Manuscript mac={info.platform === 'darwin'} compose={compose}
+          toggle={connection.kind==='offline'?undefined:()=>setPreview(compose?connection.id:'')}/>
         <SplitHandle/>
         <Observatory/>
       </main>
     </div>
-    <Library worlds={worlds}/>
+    <Library worlds={worlds} onOpen={compose?onOpen:undefined}/>
     <Settings info={info}/>
     <div className="toast-stack" id="toast-stack" role="status" aria-live="polite"/>
   </>
@@ -171,9 +178,17 @@ async function bootstrap() {
     root.render(<><LocalWorkbench initial={initial} info={info} worlds={worlds}/><Settings info={info}/></>)
     return
   }
-  flushSync(() => root.render(<Workbench info={info} worlds={worlds}/>))
+  function openForCompose(view:WorldView) {
+    // Keep the unsubmitted manuscript in memory across the demo → local transition.
+    const text=document.querySelector<HTMLTextAreaElement>('#composer-input')!.value
+    const library=worlds.some(w=>w.id===view.world) ? worlds :
+      [{id:view.world,name:view.name,template:view.template},...worlds]
+    demo.disposePreview()
+    root.render(<><LocalWorkbench initial={view} info={info} worlds={library} composeText={text}/><Settings info={info}/></>)
+  }
+  flushSync(() => root.render(<Workbench info={info} worlds={worlds} onOpen={openForCompose}/>))
   // The prototype controller binds to the mounted view slots once per window.
-  await import('../../../prototype/app.js')
+  const demo=await import('../../../prototype/app.js')
 }
 
 bootstrap().catch(error => {

@@ -6,7 +6,11 @@ import { check } from '../../application/src/input'
 import { decode, type Prompt } from './responses'
 
 const deny = ['command','read_file','write_file','read_url','execute_url','mcp'].map(k=>k+'(*)')
-const settings = {toolPermission:'strict',permissions:{deny}}
+// Override a global Gemini API provider for this process only. The CLI parses
+// --settings as a root flag, so it must precede the login subcommand.
+const accountSettings = {modelProvider:''}
+export const agyStatusArgs = ['--settings',JSON.stringify(accountSettings),'login','--status']
+const settings = {...accountSettings,toolPermission:'strict',permissions:{deny}}
 export const agyArgs = ['--input-format','stream-json','--output-format','stream-json',
   '--disable-slash-commands','--sandbox','--settings',JSON.stringify(settings),'--print-timeout','115s']
 
@@ -80,6 +84,17 @@ export async function runProcess(file:string,args:string[],signal:AbortSignal,st
   } finally { await rm(cwd,{recursive:true,force:true,maxRetries:3}) }
 }
 
+export function checkAccount({code,out,err}:{code:number|null,out:string,err:string}) {
+  // Exit code 0 can mean API-key authentication. Never forward CLI output,
+  // which may contain the account address or local configuration details.
+  const status=out+'\n'+err
+  if (/modelProvider|GEMINI_API_KEY|API[ _-]?key|vertex ai/i.test(status)) throw Error('E_AGY_PROVIDER')
+  if (code===1 && /not (?:signed|logged) in|no (?:active |saved )?(?:account|credentials)|agy login\b|unauthenticated/i.test(status)) {
+    throw Error('E_AGY_LOGIN')
+  }
+  check(code===0 && /\bGoogle OAuth\b/i.test(status),'E_AGY_STATUS')
+}
+
 export async function probe(signal:AbortSignal) {
   const folders=[join(homedir(),'.local','bin'),'/opt/homebrew/bin','/usr/local/bin']
   if (process.platform==='win32') folders.splice(1,2,
@@ -96,7 +111,7 @@ export async function probe(signal:AbortSignal) {
     check(major>1 || (major===1 && (minor>5 || (minor===5 && patch>=32))),'E_CLI')
     check(ver.code===0 && help.code===0 && /^\d+\.\d+\.\d+$/.test(version) &&
       ['--settings','--sandbox','--disable-slash-commands','--input-format','stream-json'].every(k=>flags.includes(k)),'E_CLI')
-    check((await runProcess(file,['login','--status'],signal)).code===0,'E_AGY_LOGIN')
+    checkAccount(await runProcess(file,agyStatusArgs,signal))
     return {path:file,version}
   }
   throw Error('E_CLI')

@@ -16,6 +16,7 @@ const planner = validator.compile({...schema, $ref:'#/definitions/plan'});
 test('创作和规划使用不同协议入口，角色不能提交草案、检索或启动推演', () => {
   const tool = {kind:'tool',name:'facts',key:'lin'};
   for (const reply of [tool,mixed,mixed.draft,mixed.afterApproval,
+    {kind:'form',key:'payTime',args:{from:'林',to:'钟表行会',amount:12}},
     {kind:'answer',text:'40 日',recordIds:['b1']},
     {kind:'clarify',question:'你指的是哪位林？',candidates:['lin','lin2']}]) {
     assert.ok(author(reply), JSON.stringify(author.errors));
@@ -30,6 +31,7 @@ test('创作和规划使用不同协议入口，角色不能提交草案、检�
 test('工具不能覆盖分支或访问提交接口，行动不能自带审批或可信上下文', () => {
   assert.equal(author({kind:'tool',name:'facts',key:'lin',branchId:'main'}),false);
   assert.equal(author({kind:'tool',name:'commit',key:'p1'}),false);
+  assert.equal(author({kind:'form',key:'payTime',args:{},approvedBy:'author'}),false);
   assert.equal(author({...mixed,approvedBy:'author'}),false);
   assert.equal(planner({...plan,context:{weapon:'godSlayerSword'}}),false);
   for (const field of ['approvedBy','context','branchId','origin','op','action']) {

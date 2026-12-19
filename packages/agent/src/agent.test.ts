@@ -29,6 +29,63 @@ it('sends only the source, allowed schema and explicitly requested names',()=>{
   expect(()=>buildPrompt(view,'A'.repeat(8193),true)).toThrow('E_INPUT')
 })
 
+it('supports original prose outside the time-market schema without treating it as evidence',()=>{
+  const request='设计一个国家'
+  const answer={kind:'answer',text:'潮汐国\n首都建在会移动的盐滩上。',recordIds:[]}
+  const auto=buildPrompt(view,request,false)
+  expect(auto.instructions).toContain('自由创作')
+  expect(JSON.parse(auto.input).entities).toEqual([])
+  expect(parseReply(JSON.stringify(answer),view,request,false)).toEqual(answer)
+  const prose=buildPrompt(view,request,false,'create')
+  expect(prose.instructions).not.toContain('clarify')
+  expect(parseReply(JSON.stringify(answer),view,request,false,'create')).toEqual(answer)
+  expect(()=>parseReply(JSON.stringify(answer),view,request,false,'extract')).toThrow('E_RESPONSE')
+  expect(()=>parseReply(reply(link),view,source,true,'create')).toThrow('E_RESPONSE')
+  expect(()=>buildPrompt(view,request,false,'unexpected' as never)).toThrow('E_INPUT')
+})
+
+it('routes actions to editable forms with source-backed values and resolves participants locally',()=>{
+  const payment='让林向行会支付 12 日'
+  const data=JSON.parse(buildPrompt(view,payment,false).input)
+  expect(data.entities).toEqual([])
+  expect(data.forms).toContainEqual(expect.objectContaining({key:'payTime',label:'支付时间'}))
+  expect(data.forms).toEqual(JSON.parse(buildPrompt({...view,nodes:[],links:[]},payment,false).input).forms)
+  expect(JSON.parse(buildPrompt(view,payment,true,'extract').input).forms).toBeUndefined()
+  const raw=JSON.stringify({kind:'form',key:'payTime',args:{from:'林',to:'行会',amount:12}})
+  expect(parseReply(raw,view,payment,false)).toEqual({
+    kind:'form',key:'payTime',label:'支付时间',args:{from:'lin',to:'guild',amount:12}
+  })
+  const namesakes={...view,nodes:[...view.nodes,{...view.nodes[0]!,id:'lin2'}]}
+  expect(parseReply(raw,namesakes,payment,false)).toEqual({
+    kind:'form',key:'payTime',label:'支付时间',args:{to:'guild',amount:12}
+  })
+  expect(parseReply(raw,{...view,nodes:[]},payment,false).kind).toBe('clarify')
+  expect(()=>parseReply(raw,view,payment,false,'extract')).toThrow('E_RESPONSE')
+  expect(()=>parseReply(raw,view,payment,false,'create')).toThrow('E_RESPONSE')
+})
+
+it('rejects fabricated form inputs, direct actions, hidden rule operators and approval fields',()=>{
+  const payment='让林向行会支付 12 日'
+  const request={kind:'form',key:'payTime',args:{}}
+  for(const extra of [{args:{amount:2}},{args:{amount:13}},{args:{from:'别人'}},{args:{context:'林'}},
+    {args:{option:1}},{branch:'canon'},{approvedBy:'author'},{key:'accept'},{key:'constructor'},{key:'death'},
+    {key:'remove',args:{entity:'林'}},{kind:'act'}]) {
+    expect(()=>parseReply(JSON.stringify({...request,...extra}),view,payment,true)).toThrow('E_RESPONSE')
+  }
+  const memory={...view,template:'last-memory'}
+  expect(JSON.parse(buildPrompt(memory,'让林离世',false).input).forms.map((f:{key:string})=>f.key))
+    .not.toContain('fade')
+  expect(()=>parseReply(JSON.stringify({...request,key:'fade'}),memory,'让河神消散',false)).toThrow('E_RESPONSE')
+})
+
+it('rejects oversized, empty or privileged creative output',()=>{
+  for (const change of [{text:' '},{text:42},{text:'文'.repeat(8193)},{recordIds:['lin']},
+    {recordIds:null},{commands:[]},{approvedBy:'owner'},{kind:'manuscript'}]) {
+    const raw=JSON.stringify({kind:'answer',text:'示例',recordIds:[],...change})
+    expect(()=>parseReply(raw,view,'设计一个国家',true)).toThrow('E_RESPONSE')
+  }
+})
+
 it('rejects hidden IDs, invented evidence, extra instructions and unexpected replies',()=>{
   expect(parseReply(reply(link),view,source,true)).toMatchObject({kind:'author',text:source})
   expect(()=>parseReply(reply(link),view,source,false)).toThrow('E_SCOPE')
@@ -90,4 +147,24 @@ it('filters the ChatGPT catalog and refuses refresh without inference rights',as
   const signal=new AbortController().signal
   expect(await catalog(session,signal)).toEqual([{id:'a',name:'a'}])
   await expect(renew(session,signal)).rejects.toThrow('E_PLAN')
+})
+
+it.each([
+  [400,{error:'invalid_grant'},'E_GPT_EXPIRED'],
+  [400,{error:{code:'invalid_request'}},'E_GPT_REQUEST'],
+  [401,{error:'invalid_client'},'E_GPT_CLIENT'],
+  [403,{error:'access_denied'},'E_PLAN'],
+  [403,{error:'access_denied',error_code:'3p_login_workspace_scope_denied'},'E_GPT_WORKSPACE'],
+  [400,{error:{code:'3p_login_workspace_scope_denied'}},'E_GPT_WORKSPACE'],
+  [503,{},'E_GPT_UNAVAILABLE']
+] as const)('handles ChatGPT refresh failures without surfacing raw data (%i / %s)',async(status,error,expected)=>{
+  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(Response.json({...error,description:'sensitive'},{status})))
+  await expect(renew(session,new AbortController().signal)).rejects.toEqual(Error(expected))
+})
+
+it('distinguishes token and model network failures without leaking the underlying error',async()=>{
+  vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('sensitive')))
+  const signal=new AbortController().signal
+  await expect(renew(session,signal)).rejects.toEqual(Error('E_GPT_TOKEN_NETWORK'))
+  await expect(catalog(session,signal)).rejects.toEqual(Error('E_GPT_MODELS_NETWORK'))
 })

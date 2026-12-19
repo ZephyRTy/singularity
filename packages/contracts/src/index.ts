@@ -45,6 +45,7 @@ export const draftEntityId = (revision:string,index:number) => 'n'+index+'-'+rev
 export type Approval = string | { id:string, confirmed:number[] }
 export type Edge = {from:string, key:string, to:string}
 export type Action =
+  | { kind:'manuscript', text:string }
   | { kind:'remove', entity:string }
   | { kind:'relation', edge:Edge, replacement:Edge|null }
   | AuthorAction
@@ -110,7 +111,7 @@ export interface WorldAPI {
 export type Connect =
   | {kind:'restore'}
   | {kind:'api', base:string, key:string, model:string, remember:boolean}
-  | {kind:'chatgpt'}
+  | {kind:'chatgpt', newAccount?:true}
   | {kind:'agy', personalPlanConfirmed:boolean}
 
 export type Connection =
@@ -119,13 +120,17 @@ export type Connection =
   | {kind:'chatgpt', id:string, account:string, models:{id:string,name:string}[]}
   | {kind:'agy', id:string, path:string, version:string}
 
+export type ComposeIntent = 'auto' | 'create' | 'extract'
 export interface ComposeRequest extends Cursor {
+  intent:ComposeIntent
   connection:string
   model:string
   text:string
   includeEntities:boolean
 }
-export type ComposeResult = AuthorAction | {kind:'clarify',question:string,candidates:string[]}
+export type FormSuggestion = {kind:'form',key:string,label:string,args:Record<string,string|number>}
+export type ComposeResult = AuthorAction | FormSuggestion | {kind:'clarify',question:string,candidates:string[]} |
+  {kind:'answer',text:string,recordIds:[]}
 export interface AgentAPI {
   status(): Promise<Connection>
   connect(options:Connect): Promise<Connection>

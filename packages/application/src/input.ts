@@ -91,6 +91,10 @@ function edge(input:unknown) {
 function action(input: unknown): Action {
   const v = dictionary(input)
   switch (v.kind) {
+    case 'manuscript':
+      fields(v,['kind','text'])
+      check(typeof v.text==='string' && v.text.trim() && v.text.length<=8192)
+      return {kind:'manuscript',text:v.text}
     case 'remove':
       fields(v,['kind','entity'])
       return {kind:'remove',entity:label(v.entity)}

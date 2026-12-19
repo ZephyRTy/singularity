@@ -10,3 +10,50 @@
 .model-check input { flex: none; }
 .model-note { font-size: 12px; color: var(--ms-text-secondary); }
 .usage-link { color: inherit; text-decoration: underline; cursor: pointer; background: transparent; border: none; }
+.ai-thread, .ai-turn, .ai-reply, .ai-request { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.ai-thread { gap: 24px; font-size: 13px; line-height: 1.6; }
+.ai-turn { gap: 14px; }
+.ai-request {
+  justify-self: end; max-width: 94%; padding: 10px 14px; gap: 4px;
+  background: var(--ms-surface); border-radius: var(--r-md) var(--r-md) 2px var(--r-md);
+}
+.ai-request .turn-meta { justify-content: flex-end; }
+.ai-reply { scroll-margin-block: 16px; }
+.ai-reply strong { color: var(--canon-light); font-weight: 600; }
+.ai-reply .btn-ms { justify-self: start; font-size: 12px; }
+.ai-wait, .ai-send { display: flex; align-items: center; gap: 8px; }
+.ai-wait { color: var(--ms-text-secondary); }
+.ai-wait .mono { font-size: 12px; }
+.ai-wait button, .ai-send .btn-ms-primary { margin-left: auto; flex: none; }
+.ai-spinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 2px solid var(--canon-light-border); border-top-color: var(--canon-light);
+  animation: ai-spin 1s linear infinite;
+}
+@keyframes ai-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .ai-spinner { animation: none; } }
+.ai-compose { display: grid; gap: 10px; min-width: 0; }
+.ai-compose textarea { resize: vertical; min-height: 64px; padding: 4px; }
+.ai-compose .tools-toggle, .source-tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: var(--r-sm);
+  color: var(--ms-text-secondary); font-size: 12px;
+}
+.tools-toggle { anchor-name: --compose-toggle; }
+.tools-toggle:hover, .ai-compose:has(:popover-open) .tools-toggle,
+.tool-grid button:hover { background: var(--ms-surface-hover); color: var(--ms-text-primary); }
+.source-tag { justify-self: start; background: var(--canon-light-tint); color: var(--canon-light); }
+.composer-tools {
+  position: fixed; position-anchor: --compose-toggle; inset: auto;
+  left: anchor(left); bottom: calc(anchor(top) + 8px); margin: 0;
+  width: 288px; max-height: 65vh; padding: 12px; overflow-y: auto;
+  border: 1px solid var(--ms-border); border-radius: var(--r-md);
+  background: var(--ms-surface-elevated); color: var(--ms-text-primary);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 14%); font-size: 13px;
+}
+.tools-heading { margin: 2px 8px 6px; font-size: 12px; color: var(--ms-text-muted); }
+.tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px; }
+.tool-grid button { text-align: left; padding: 7px 8px; border-radius: var(--r-sm); }
+.send-options { display: grid; gap: 10px; padding: 12px 8px 2px; margin-top: 8px; border-top: 1px solid var(--ms-border); }
+.send-options select { width: 100%; padding: 5px; color: inherit; background: var(--ms-surface); }
+.manual-heading { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.manual-heading .usage-link { color: var(--ms-text-secondary); font-size: 12px; }

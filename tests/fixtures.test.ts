@@ -1,7 +1,7 @@
-import { parseAgy, runProcess, agyArgs } from '../packages/agent/src/agy'
+import { parseAgy, runProcess, agyArgs, agyStatusArgs, checkAccount } from '../packages/agent/src/agy'
 import { fileURLToPath } from 'node:url'
 import Ajv from 'ajv'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import schema from '../docs/agent/response.schema.json'
 import { fixedModel } from './fixtures/model'
 
@@ -28,4 +28,26 @@ it('rejects unexpected CLI tools, quota exhaustion and failed processes',()=>{
   expect(()=>run({event:'tool_call'})).toThrow('E_PERMISSION')
   expect(()=>run({event:'result',result:{error:'quota exhausted'}})).toThrow('E_QUOTA')
   expect(()=>run({event:'result',result:{status:'SUCCESS',response:'{}'}},1)).toThrow('E_RESPONSE')
+})
+
+it('uses the account override during status and delegation without inheriting the Gemini gateway',async()=>{
+  vi.stubEnv('GEMINI_API_KEY','fake-key')
+  vi.stubEnv('GOOGLE_GEMINI_BASE_URL','https://gateway.invalid')
+  try {
+    const status=await runProcess(process.execPath,[script,...agyStatusArgs],AbortSignal.timeout(5000))
+    checkAccount(status)
+    const task=await runProcess(process.execPath,[script,...agyArgs],AbortSignal.timeout(5000),stdin)
+    expect(JSON.parse(parseAgy(task)).kind).toBe('clarify')
+  } finally {vi.unstubAllEnvs()}
+})
+
+it.each([
+  [0,'Signed in via Gemini API key (GEMINI_API_KEY).','E_AGY_PROVIDER'],
+  [1,'Error: modelProvider is set to "gemini", but the GEMINI_API_KEY environment variable is not set.','E_AGY_PROVIDER'],
+  [1,'Not signed in. Run agy login.','E_AGY_LOGIN'],
+  [1,'Unable to read keychain.','E_AGY_STATUS'],
+  [0,'Unrecognized identity.','E_AGY_STATUS'],
+  [2,'Signed in as test@example.invalid (Google OAuth).','E_AGY_STATUS']
+] as const)('rejects ambiguous and non-account login results (%s, %s)',(code,err,expected)=>{
+  expect(()=>checkAccount({code,err,out:''})).toThrow(expected)
 })

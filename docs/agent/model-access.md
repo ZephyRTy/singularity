@@ -10,15 +10,17 @@
 
 以下为本地单人版设计。官方接口和资格依据本次核对的官方文档，接入和发布前复核。当前尚未完成真实账户授权与推理联调。
 
-## 0.0.6 实现范围
+## 0.0.14 实现范围
 
 [主进程](../../apps/desktop/main/agent.ts)维护一个活动连接，窗口只能经固定 IPC 入口配置、查询、取消和发起任务。启动不自动恢复账号。本机仅保留一个持久绑定，通过 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密后原子替换用户数据目录中的 `connections.bin`。加密失败时拒绝保存。状态只返回展示所需的账号、模型、地址或 CLI 路径等信息。凭据不进入世界数据库和归档。
 
 - [Responses API](../../packages/agent/src/responses.ts) 只接受 HTTPS 或本机回环 HTTP，禁止重定向，设置 `store: false`。网关需支持非流式 Responses 完整响应。用户输入的基址是密钥接收方，保存配置时不探测接口。
-- [ChatGPT](../../packages/agent/src/chatgpt.ts) 使用[官方登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)及[套餐推理接口](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。系统浏览器授权，本机临时回环端口接收回调，校验 state、PKCE、ID Token 与 nonce。保存单个注册身份，刷新令牌后按可见模型列表请求流式推理。只接受完整的完成事件。断开时尝试撤销授权，保留注册标识供同账号重新授权。
-- [agy](../../packages/agent/src/agy.ts) 按[Headless 协议](https://antigravity.google/docs/cli/headless/)单次委托，探测 1.5.32 及以上版本、所需参数和登录状态。默认查找用户目录下的 `.local/bin`，macOS 另查 Homebrew 及 `/usr/local/bin`，Windows 另查本机 Programs 下的 Antigravity/bin。用户自行核对当前个人套餐，应用无法据登录状态判断实际扣费来源。使用独立临时工作目录、受限环境、[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)和沙箱，监测工具事件。CLI 管理自己的登录、配置及历史。断开不执行全局登出。
+- [ChatGPT](../../packages/agent/src/chatgpt.ts) 使用[官方登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)及[套餐推理接口](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。系统浏览器授权，本机临时回环端口接收回调，校验 state、PKCE、ID Token 与 nonce。回调通过校验后先加密保存签发的客户端 ID，令牌交换失败时保留注册信息，下一次登录用新的授权码和 PKCE 参数。只有身份、签名和授权范围校验通过才保存会话。模型列表读取失败时可恢复已保存连接。刷新令牌后按可见模型列表请求流式推理。只接受完整的完成事件。断开时尝试撤销授权，保留注册标识供同账号重新授权。
+- [agy](../../packages/agent/src/agy.ts) 按[Headless 协议](https://antigravity.google/docs/cli/headless/)单次委托，探测 1.5.32 及以上版本、所需参数和登录状态。默认查找用户目录下的 `.local/bin`，macOS 另查 Homebrew 及 `/usr/local/bin`，Windows 另查本机 Programs 下的 Antigravity/bin。[Gemini API 模式](https://antigravity.google/docs/gemini-api/)也可能通过登录状态检查。自 0.0.8 起，登录探测与委托通过同一项进程级设置 `modelProvider: ""` 选择默认账号模式，不继承 API 密钥和网关环境变量，不写 CLI 配置。只有状态命令成功且报告 Google OAuth 才继续。用户自行核对当前个人套餐，应用无法据登录状态判断实际扣费来源。使用独立临时工作目录、受限环境、[会话权限规则](https://antigravity.google/docs/permissions/?tab=cli)和沙箱，监测工具事件。CLI 管理自己的登录、配置及历史。断开不执行全局登出。
 
-本轮测试使用本机模拟 HTTP、模拟 CLI、模拟系统加密接口和本机 OAuth 回调，尚未验证真实账号、系统密钥库读写、远端撤销或 Windows 打包。以下章节描述首版目标，ACP 会话、多账号切换和完整运行时仍待交付。
+「Continue with ChatGPT」沿用原注册的工作区。「切换账号或工作区」按[账号切换流程](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions#switching-chatgpt-accounts)在同一主机上发起新注册。已有保存的连接时拒绝覆盖。若已断开且保留了验证过的注册，切换成功前仍保留原注册。收到 `3p_login_workspace_scope_denied` 时返回 `E_GPT_WORKSPACE`，不自动重试。错误只显示在浏览器时，用户可取消等待并重新选择账号。切换仍需工作区允许授权。
+
+本轮测试使用本机模拟 HTTP、模拟 CLI、模拟系统加密接口和本机 OAuth 回调，尚未验证真实账号完整流程、系统密钥库读写、远端撤销或 Windows 打包。以下章节描述首版目标，ACP 会话、多账号并存和完整运行时仍待交付。
 
 ## 1. 设置界面
 
@@ -122,6 +124,7 @@ Google 允许第三方界面通过支持的协议运行未修改的 Antigravity�
 | 操作 | 首版路径 |
 |---|---|
 | “设计一套以记忆为代价的魔法体系，指出三个可能的漏洞” | 委托 agy 完成一次创作与分析，作者审阅结果 |
+| “设计一个国家” | 委托 agy 返回 answer 手稿，待作者编辑、预览和落墨。整理图谱需另行发送 |
 | “把这段设定整理成实体和关系草案” | 委托 agy 完成整项整理，返回候选 draft，走本地校验 |
 | “让十个角色连续自主决策二十轮” | 调度器使用专门授权的 Model Provider，禁止逐次调用 agy 充当推理接口 |
 | “按已经确认的计划支付 12 日寿命” | 世界引擎本地执行，无需重新请求 agy |
@@ -131,7 +134,7 @@ Google 允许第三方界面通过支持的协议运行未修改的 Antigravity�
 1. **探测与登录**。用户选择本机原版 CLI。桌面主进程检查可执行程序，使用 `agy acp --help` 探测能力，使用 `agy login --status` 检查登录。缺少 CLI 或登录时展示[官方登录指引](https://antigravity.google/docs/install/?tab=cli)，由用户通过 `agy login` 完成。登录成功只证明存在会话。需要用户在官方 CLI 核对当前账号与个人套餐，无法确认计费来源时显示“待核实”并暂停委托，不能把 API Key 或 Cloud 计费会话标成订阅。
 2. **ACP 主路径**。桌面主进程使用固定参数启动 `agy acp`，经标准输入输出进行 JSON-RPC 通信。初始化并协商能力，创建隔离会话，提交任务，接收进度、权限请求和最终结果。每个任务创建新会话，切换世界、分支、视角或账号时不续用原会话。只使用协商成功的能力。[ACP 启动方式](https://antigravity.google/docs/cli/acp/) · [会话和权限](https://antigravity.google/docs/ide/extensions/acp/)
 3. **Headless 单次路径**。使用官方 Headless 模式执行一项完整任务。公开样例可用 `agy -p` 与 `--output-format json`。私有正文使用 `agy --input-format stream-json --output-format stream-json`，经标准输入提交一个任务并读取最终 result。禁止把私有内容放进命令行或拼接 shell 命令。检查进程退出、结果状态、权限拒绝和最终 response。退出码 0 仍可能伴随工具未获授权，外层 JSON 也不证明内层符合创作协议。[Headless 输出和权限](https://antigravity.google/docs/cli/headless/)
-4. **结果导入**。仅向 agy 提供用户选中的任务和经过视角过滤的必要材料。普通创作文本作为未确认建议展示。结构化导入仅接受现有协议中的 answer、clarify 或 draft，逐项核对证据与实体。拒绝 tool、simulate、draftThenSimulate 和角色意图。格式错误时保留为待整理文本，不能自动发起另一轮模型修复。
+4. **结果导入**。仅向 agy 提供用户选中的任务和经过视角过滤的必要材料。普通创作文本作为未确认建议展示。结构化导入仅接受现有协议中的 answer、clarify、draft 或 form，逐项核对证据与实体。拒绝 tool、simulate、draftThenSimulate 和角色意图。格式错误时保留为待整理文本，不能自动发起另一轮模型修复。
 5. **权限与隔离**。使用独立临时工作目录、受控环境和最小能力，不传应用密钥、真实项目路径、世界库或写入工具。官方 CLI 自有权限规则可能自动允许操作，工作目录不能代替进程隔离。首版要求运行前验证可限制文件、命令及外部工具访问，禁止自动批准或全局放权。隔离不成立时阻止发送材料，提示用户检查配置。向用户说明委托内容可能进入官方 CLI 的会话历史。
 6. **中断与恢复**。取消时停止接收结果并按协商能力取消会话，必要时结束本任务子进程。额度不足、授权失效、断流或超时都不提交草案，不自动改用 API 或改走另一种传输。若结果状态未知，保留任务记录并让用户决定是否再次委托。应用内断开连接不删除 CLI 共享登录状态。
 

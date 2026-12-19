@@ -7,10 +7,12 @@ import { decode, official, readBody } from './responses'
 const issuer = 'https://auth.openai.com'
 const keys = createRemoteJWKSet(new URL(issuer+'/.well-known/jwks.json'),{timeoutDuration:8000})
 const grant = 'chatgpt.tokens.use.direct'
+const workspaceDenied = '3p_login_workspace_scope_denied'
 const random = ()=> randomBytes(32).toString('base64url')
 
-export interface Registration { client:string, subject:string }
+export interface Registration { client:string, subject?:string }
 export interface Session extends Registration {
+  subject:string
   access:string
   refresh:string
   account:string
@@ -41,10 +43,11 @@ export async function authorize(host:string, previous:Registration|undefined, op
           return
         }
         const code=q.get('code'), client=q.get('client_id') ?? previous?.client
-        if (q.has('error') || !code || !client || client==='dynamic_agent_client' ||
+        if (q.has('error') || q.has('error_code') || !code || !client || client==='dynamic_agent_client' || client.length>512 || /\s/.test(client) ||
             (previous && client!==previous.client)) {
           res.end('授权未完成，请返回 Singularity。')
-          reject(Error('E_AUTH'))
+          const denied=q.get('error')===workspaceDenied || q.get('error_code')===workspaceDenied
+          reject(Error(denied?'E_GPT_WORKSPACE':'E_AUTH'))
           return
         }
         res.end('已接收授权回调，请返回 Singularity 查看验证结果。')
@@ -62,7 +65,7 @@ export async function authorize(host:string, previous:Registration|undefined, op
           code_challenge:createHash('sha256').update(verifier).digest('base64url')
         })
         if (!previous) params.set('agent_name_hint','Singularity')
-        open(issuer+'/api/accounts/authorize?'+params).catch(reject)
+        open(issuer+'/api/accounts/authorize?'+params).catch(()=>reject(Error('E_GPT_BROWSER')))
       })
     })
     return {...result,verifier,nonce,redirect}
@@ -72,30 +75,65 @@ export async function authorize(host:string, previous:Registration|undefined, op
   }
 }
 
+// Keep server text, authorization codes and tokens out of IPC. Report only
+// known OAuth failures and the phase in which the operation failed.
 async function exchange(params:Record<string,string>,signal:AbortSignal) {
+  const refresh=params.grant_type==='refresh_token'
   const response=await fetch(issuer+'/api/accounts/oauth/token',{
-    method:'POST',signal,redirect:'error',body:new URLSearchParams({...params,resource:official})
-  })
-  const token=decode(await readBody(response))
+    method:'POST',signal,redirect:'error',
+    headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({...params,resource:official}).toString()
+  }).catch(()=>{throw Error('E_GPT_TOKEN_NETWORK')})
+  if (!response.ok) {
+    const error=await readOAuthError(response)
+    if (error===workspaceDenied) throw Error('E_GPT_WORKSPACE')
+    if (response.status===429) throw Error('E_QUOTA')
+    if (error==='invalid_grant') throw Error(refresh?'E_GPT_EXPIRED':'E_GPT_GRANT')
+    if (error==='invalid_client' || error==='unauthorized_client') throw Error('E_GPT_CLIENT')
+    if (error==='invalid_scope' || error==='access_denied' || error==='insufficient_scope') throw Error('E_PLAN')
+    if (error==='invalid_request') throw Error('E_GPT_REQUEST')
+    if (response.status===403) throw Error('E_GPT_FORBIDDEN')
+    if (response.status>=500) throw Error('E_GPT_UNAVAILABLE')
+    throw Error(refresh?'E_GPT_REFRESH':'E_GPT_EXCHANGE')
+  }
+  const token=await readBody(response).then(decode).catch(()=>{throw Error('E_GPT_TOKEN_RESPONSE')})
   check(typeof token?.access_token==='string' && token.access_token && Number.isFinite(token.expires_in) &&
-    token.expires_in>0,'E_AUTH')
+    token.expires_in>0,'E_GPT_TOKEN_RESPONSE')
   return token
+}
+
+async function readOAuthError(response:Response) {
+  try {
+    // Reuse the bounded reader for non-2xx JSON error bodies.
+    const data=decode(await readBody(new Response(response.body),32768))
+    if (data?.error_code===workspaceDenied || data?.error?.error_code===workspaceDenied) return workspaceDenied
+    return typeof data?.error==='string' ? data.error : data?.error?.code
+  } catch { return undefined }
 }
 
 function permitted(scope:unknown) {
   return typeof scope==='string' && scope.split(/\s+/).includes(grant)
 }
 
-export async function signIn(host:string, previous:Registration|undefined, open:(url:string)=>Promise<void>,signal:AbortSignal):Promise<Session> {
+export async function signIn(host:string, previous:Registration|undefined, open:(url:string)=>Promise<void>,
+  signal:AbortSignal,rememberClient:(client:string)=>Promise<void>) {
   const {client,code,verifier,nonce,redirect}=await authorize(host,previous,open,signal)
+  // A registration has already been issued even if this single-use grant fails.
+  if (!previous) await rememberClient(client)
+  signal.throwIfAborted()
   const token=await exchange({grant_type:'authorization_code',client_id:client,code,
     code_verifier:verifier,redirect_uri:redirect},signal)
+  check(typeof token.id_token==='string','E_GPT_TOKEN_RESPONSE')
   const {payload}=await jwtVerify(token.id_token,keys,{
     issuer,audience:client,algorithms:['RS256'],requiredClaims:['sub','exp','nonce']
-  }).catch(()=>{throw Error('E_AUTH')})
-  check(payload.nonce===nonce && payload.sub && (!previous || payload.sub===previous.subject),'E_AUTH')
+  }).catch(error=>{
+    if (error instanceof TypeError || error?.code==='ERR_JWKS_TIMEOUT') throw Error('E_GPT_KEYS')
+    throw Error('E_GPT_IDENTITY')
+  })
+  check(payload.nonce===nonce && payload.sub,'E_GPT_IDENTITY')
+  check(!previous?.subject || payload.sub===previous.subject,'E_GPT_ACCOUNT')
   check(permitted(token.scope),'E_PLAN')
-  check(typeof token.refresh_token==='string' && token.refresh_token,'E_AUTH')
+  check(typeof token.refresh_token==='string' && token.refresh_token,'E_GPT_TOKEN_RESPONSE')
   return {client,subject:payload.sub,account:typeof payload.email==='string'?payload.email:payload.sub,
     access:token.access_token,refresh:token.refresh_token,expires:Date.now()+token.expires_in*1000}
 }
@@ -109,10 +147,16 @@ export async function renew(session:Session,signal:AbortSignal) {
 }
 
 export async function catalog(session:Session,signal:AbortSignal) {
-  const data=decode(await readBody(await fetch(official+'/models',{
+  const response=await fetch(official+'/models',{
     signal,redirect:'error',headers:{Authorization:'Bearer '+session.access}
-  })))
-  check(Array.isArray(data?.models),'E_RESPONSE')
+  }).catch(()=>{throw Error('E_GPT_MODELS_NETWORK')})
+  const data=await readBody(response).then(decode).catch(()=>{
+    if (response.status===429) throw Error('E_QUOTA')
+    if (response.status===401) throw Error('E_GPT_EXPIRED')
+    if (response.status===403) throw Error('E_PLAN')
+    throw Error('E_GPT_MODELS')
+  })
+  check(Array.isArray(data?.models),'E_GPT_MODELS')
   const models:{id:string,name:string}[]=[]
   for (const m of data.models) {
     if (m?.visibility==='list' && typeof m.slug==='string' && m.slug)

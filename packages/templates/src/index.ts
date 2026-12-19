@@ -3,7 +3,7 @@ import memory from '../../../docs/wdl/last-memory.json'
 import sword from '../../../docs/wdl/divine-sword.json'
 import sea from '../../../docs/reference/resonance.json'
 
-import type { Scalar } from '../../contracts/src'
+import type { Scalar, WorldView } from '../../contracts/src'
 export interface Model {
   wdlVersion: string
   entityTypes: Record<string, { label: string }>
@@ -120,6 +120,39 @@ export function inputs(t: Template) {
 
 export function intents(t: Template) {
   return Object.entries(t.model.actions).filter(([, spec]) => spec.access !== 'rule')
+}
+
+// The list sent to the model depends on the template only, never on private world data.
+export function suggestedForms(t:Template) {
+  return [
+    ...intents(t).map(([key,spec])=>{
+      const {roles,fields}=t.model.eventTypes[spec.emit]!
+      return {key,label:spec.label,roles,fields}
+    }),
+    {key:'revise',label:'修订档案'},
+    {key:'relation',label:'修订关系'},
+    {key:'remove',label:'删除实体'}
+  ]
+}
+
+export function localForms(view:WorldView) {
+  const t=templateFor(view.template)
+  const list:{key:string,label:string}[]=[]
+  for (const form of suggestedForms(t)) {
+    if (!view.nodes.length || (form.key==='relation' && !view.links.length)) continue
+    if ('roles' in form) {
+      const candidates=(role:string)=>view.nodes.filter(n=>form.roles[role]!.includes(n.type))
+      if (!Object.keys(form.roles).every(role=>candidates(role).length)) continue
+      if (form.roles.from && form.roles.to && !candidates('from').some(a=>candidates('to').some(b=>a.id!==b.id))) continue
+    }
+    list.push({key:form.key,label:form.label})
+  }
+  if (t.authoring) {
+    list.push({key:'add',label:'新增实体'})
+    if (view.nodes.length>1) list.push({key:'link',label:'建立关联'})
+  }
+  list.push({key:'author',label:'批量建档'})
+  return list
 }
 
 // Derived and continuously supplied attributes are never base facts.

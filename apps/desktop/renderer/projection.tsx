@@ -13,6 +13,7 @@ export function displayValue(t:Template,key:string,value:Scalar|null) {
 }
 
 export function describe(t:Template,a:Revision['action']) {
+  if (a.kind==='manuscript') return '文字手稿'
   if (a.kind==='relation') return a.replacement ? '修改关系' : '撤销关系'
   if (a.kind==='remove') return '删除实体'
   if (a.kind !== 'act') return {author:'批量建档',create:'建档',revise:'修订',add:'新增实体',link:'建立关联'}[a.kind]

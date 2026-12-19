@@ -1,5 +1,6 @@
-import { useState, useSyncExternalStore } from 'react'
-import type { AuthorAction, ComposeResult, Connect, Connection, WorldView } from '@singularity/contracts'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { AuthorAction, ComposeIntent, ComposeResult, Connect, Connection, FormSuggestion, WorldView } from '@singularity/contracts'
+import { localForms } from '../../../packages/templates/src'
 import './agent.css'
 
 const api=window.singularity.agent
@@ -18,6 +19,23 @@ export function useConnection(){return useSyncExternalStore(subscribe,snapshot)}
 void api.status().then(publish)
 
 const hints:Record<string,string>={
+  E_GPT_BROWSER:'无法打开系统浏览器，请检查默认浏览器后重试。',
+  E_GPT_GRANT:'ChatGPT 授权码已失效。请再次点击 Continue with ChatGPT，使用新打开的页面授权。',
+  E_GPT_CLIENT:'OpenAI 未接受应用注册，请重新发起 ChatGPT 授权。',
+  E_GPT_REQUEST:'OpenAI 未接受令牌交换参数。请记录此错误码和应用版本。',
+  E_GPT_FORBIDDEN:'OpenAI 拒绝了令牌交换，请检查账号和网络访问权限。',
+  E_GPT_TOKEN_NETWORK:'回调后无法连接 auth.openai.com，请检查网络或代理并重新授权。',
+  E_GPT_EXCHANGE:'OpenAI 未能完成授权码交换。请关闭旧授权页后重新授权。',
+  E_GPT_TOKEN_RESPONSE:'OpenAI 返回的授权信息不完整，请重新授权。',
+  E_GPT_UNAVAILABLE:'OpenAI 授权服务暂时不可用，请稍后重试。',
+  E_GPT_KEYS:'无法获取 OpenAI 验签公钥，请检查网络后重新授权。',
+  E_GPT_IDENTITY:'ChatGPT 身份校验失败，请检查系统时间并重新授权。',
+  E_GPT_ACCOUNT:'当前账号与原注册账号不同。如需更换，请点击「切换账号或工作区」。',
+  E_GPT_WORKSPACE:'OpenAI 拒绝了当前工作区的授权。请切换账号或工作区，或请管理员核对登录和套餐使用权限。',
+  E_GPT_REFRESH:'ChatGPT 会话刷新失败，请稍后重试。',
+  E_GPT_EXPIRED:'ChatGPT 会话已失效。断开或清除已保存连接，再重新授权。',
+  E_GPT_MODELS_NETWORK:'已保存授权，但无法连接 api.openai.com。请检查网络后点击「恢复已保存连接」。',
+  E_GPT_MODELS:'已保存授权，但读取模型列表失败。请稍后点击「恢复已保存连接」。',
   E_ENDPOINT:'使用 HTTPS 地址，或本机 HTTP 地址。请移除用户信息、参数和片段。',
   E_CALLBACK:'无法启动本机授权回调，请检查本机回环网络权限。', E_DRAFT:'模型返回的条目格式有误，请调整原文后再试。',
   E_PROTECTED:'草稿尝试修改受世界规则保护的状态，请使用行动。', E_REF:'提案中的实体引用无效。', E_TYPE:'条目不符合当前世界模板。',
@@ -25,7 +43,10 @@ const hints:Record<string,string>={
   E_PLAN:'请核对个人订阅和推理权限。', E_PERMISSION:'委托要求额外权限，已停止。',
   E_PROVIDER:'服务不可用，请核对接口地址、网络与模型。', E_QUOTA:'额度不足或请求过于频繁，请检查用量。',
   E_VAULT:'无法使用系统加密存储，请检查系统密钥权限。', E_CLI:'未找到支持安全委托的 agy，请检查安装位置和版本。',
-  E_AGY_LOGIN:'请先在终端运行 agy login 并核对账号。', E_CANCELLED:'已取消。', E_TIMEOUT:'请求超时，请缩短原文后重试。',
+  E_AGY_LOGIN:`未检测到 Google 账号登录。请在终端运行 agy --settings '{"modelProvider":""}' login 后重试。`,
+  E_AGY_PROVIDER:'agy 仍在使用 API 或其他服务。个人订阅入口只接受 Google 账号登录，请检查 CLI 版本和配置。',
+  E_AGY_STATUS:`无法确认 agy 登录方式。请在终端运行 agy --settings '{"modelProvider":""}' login --status 检查。`,
+  E_CANCELLED:'已取消。', E_TIMEOUT:'请求超时，请缩短原文后重试。',
   E_BUSY:'已有请求正在进行。', E_CONNECTION:'连接已变化，请重新选择。', E_SAVED:'已有保存的连接，请先恢复或清除。',
   E_NO_SAVED:'本机没有保存的连接。', E_STALE:'当前分支已经更新，请回到最新修订。',
   E_RESPONSE:'模型回复不完整或格式不受支持。', E_EVIDENCE:'摘录与原文不一致，请补充更明确的表述。',
@@ -38,19 +59,23 @@ function message(error:unknown){
 }
 function Provider({connection:c}:{connection:Exclude<Connection,{kind:'offline'}>}) {
   if (c.kind==='api') return <div>API · {c.model} · 按服务商计费<div>{c.base}</div></div>
-  if (c.kind==='agy') return <div>Antigravity · agy {c.version} · 使用 CLI 当前账号<div>{c.path}</div></div>
+  if (c.kind==='agy') return <div>Antigravity · agy {c.version} · Google 账号登录<div>{c.path}</div></div>
   return <div>Using ChatGPT plan · {c.account} <button className="usage-link" type="button" onClick={()=>void api.usage()}>Manage usage ↗</button></div>
 }
 
 export function Connections() {
   const connection=useConnection()
   const [kind,setKind]=useState('api')
+  const [confirmed,setConfirmed]=useState(false)
   const [pending,setPending]=useState('')
   const [error,setError]=useState('')
   async function configure(choice?:Connect) {
     setPending(choice?.kind ?? 'disconnect')
     setError('')
-    try {publish(await (choice ? api.connect(choice) : api.disconnect()))}
+    try {
+      publish(await (choice ? api.connect(choice) : api.disconnect()))
+      setConfirmed(false)
+    }
     catch (e) {publish(await api.status());setError(message(e))}
     finally {setPending('')}
   }
@@ -59,6 +84,7 @@ export function Connections() {
     {pending ? <div className="model-actions" role="status">
       {pending==='chatgpt'?'请在系统浏览器完成 ChatGPT 授权…':'正在更新连接…'}
       {pending!=='disconnect' && <button className="btn-ob btn-ob-ghost" onClick={()=>void api.cancel()}>取消连接</button>}
+      {pending==='chatgpt' && <div className="model-note">若浏览器提示 3p_login_workspace_scope_denied，请先取消连接，再点「切换账号或工作区」。</div>}
     </div> : connection.kind!=='offline' ? <>
       <Provider connection={connection}/>
       <div className="text-muted-ob">{connection.kind==='api' ? '仅完成配置，首次整理时验证接口。' : '仅在你发起整理时发送设定。'}
@@ -66,7 +92,7 @@ export function Connections() {
       <div><button className="btn-ob btn-ob-ghost" onClick={()=>void configure()}>断开连接</button></div>
     </> : <>
       {connection.warning && <div role="alert">{connection.warning}</div>}
-      <select aria-label="连接方式" className="ob-select" value={kind} onChange={e=>{setKind(e.target.value);setError('')}}>
+      <select aria-label="连接方式" className="ob-select" value={kind} onChange={e=>{setKind(e.target.value);setConfirmed(false);setError('')}}>
         <option value="api">OpenAI API / 兼容网关</option>
         <option value="chatgpt">ChatGPT 官方订阅</option>
         <option value="agy">Google Antigravity · agy</option>
@@ -92,9 +118,14 @@ export function Connections() {
           <label className="model-check"><input type="checkbox" name="remember"/>用系统加密存储记住连接</label>
           <div className="text-muted-ob">请核对基址。整理时将向该地址发送密钥和所选资料，按服务商计费。</div>
         </> : kind==='chatgpt' ? <div>将在系统浏览器授权并加密保存。整理会使用 ChatGPT 套餐额度，可能消耗额外点数。</div> :
-          <label className="model-check"><input type="checkbox" required name="confirmed"/>我已在 agy 核对个人套餐。单次委托使用 CLI 当前账号和额度，资料可能留在 CLI 会话历史中。</label>}
+          <>
+            <div className="text-muted-ob">仅使用 agy 登录的 Google 账号。此连接忽略 Gemini API Key，保留终端原有配置。</div>
+            <label className="model-check"><input type="checkbox" required name="confirmed" checked={confirmed}
+              onChange={e=>setConfirmed(e.target.checked)}/>我已核对 Google 账号和个人套餐。委托会消耗账号额度，资料可能留在 CLI 会话历史中。</label>
+          </>}
         <div className="model-actions">
           <button className="btn-ob btn-ob-canon">{kind==='api'?'使用 API':kind==='chatgpt'?'Continue with ChatGPT':'检测并使用 agy'}</button>
+          {kind==='chatgpt' && <button type="button" className="btn-ob btn-ob-ghost" onClick={()=>void configure({kind,newAccount:true})}>切换账号或工作区</button>}
           <button type="button" className="btn-ob btn-ob-ghost" onClick={()=>void configure({kind:'restore'})}>恢复已保存连接</button>
           <button type="button" className="btn-ob btn-ob-ghost" onClick={()=>void configure()}>清除已保存连接</button>
         </div>
@@ -104,45 +135,185 @@ export function Connections() {
   </section>
 }
 
-export function Composer({view,input,change,ready,busy,setBusy}:{
-  view:WorldView,input:AuthorAction,change:(input:AuthorAction)=>void,ready:(input:AuthorAction)=>void,
-  busy:boolean,setBusy:(busy:boolean)=>void
-}) {
-  const c=useConnection()
-  const [include,setInclude]=useState(false)
+type Turn = {
+  text:string
+  intent:ComposeIntent
+  provider:string
+  started:number
+} & ({phase:'waiting'} | {phase:'failed',error:string} | {phase:'done',reply:ComposeResult})
+
+export function useConversation(view:WorldView,initialText='') {
+  const [text,setText]=useState(initialText)
+  const [intent,setIntent]=useState<ComposeIntent>('auto')
+  const [turns,setTurns]=useState<Turn[]>([])
+  const [directoryFor,setDirectoryFor]=useState<string>()
   const [selected,select]=useState('')
-  const [error,setError]=useState('')
-  const [question,ask]=useState<Extract<ComposeResult,{kind:'clarify'}>>()
-  const model=c.kind==='api'?c.model:c.kind==='chatgpt'?(c.models.find(m=>m.id===selected) ?? c.models[0])!.id:''
-  async function compose() {
-    if (busy || c.kind==='offline') return
-    setBusy(true)
-    setError('')
-    ask(undefined)
-    try {
-      const reply=await api.compose({world:view.world,branch:view.branch,rev:view.rev,connection:c.id,model,text:input.text,includeEntities:include})
-      if (reply.kind==='clarify') ask(reply)
-      else ready(reply)
-    } catch(e) {setError(message(e))}
-    finally {setBusy(false)}
+  const connection=useConnection()
+  const include=connection.kind!=='offline' && directoryFor===connection.id
+  function setInclude(enabled:boolean) {
+    setDirectoryFor(enabled && connection.kind!=='offline'?connection.id:undefined)
   }
-  if (input.draft.edits.length) return <div>请先在「批量建档」完成或清空现有草稿。</div>
-  return <div className="author-editor ai-compose">
-    <label>设定原文<textarea rows={5} disabled={busy} value={input.text} maxLength={8192} placeholder="写下人物、地点或关系，AI 会整理成可修改的建档草稿。"
-      onChange={e=>change({...input,text:e.target.value})}/></label>
-    {c.kind==='offline' ? <button type="button" className="btn-ms btn-ms-ghost" onClick={()=>document.querySelector<HTMLDialogElement>('#dialog-settings')?.showModal()}>设置 AI 连接</button> : <>
-      <Provider connection={c}/>
-      {c.kind==='chatgpt' && <div className="local-fields"><label>模型<select value={model} disabled={busy} onChange={e=>select(e.target.value)}>
-        {c.models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label></div>}
-      {!!view.nodes.length && <label className="model-check"><input type="checkbox" checked={include} disabled={busy} onChange={e=>setInclude(e.target.checked)}/>
-        附带当前分支的实体目录（{view.nodes.length} 个名称、类型与 ID）</label>}
-      <div className="model-note">发送原文、模板结构{include?'和实体目录':''}。生成草稿后由你审核，取消请求仍可能计费。</div>
-      {question && <div className="source-quote" role="status">{question.question}
-        {question.candidates.map(id=><div key={id}>{view.nodes.find(n=>n.id===id)?.name} · {id}</div>)}
-        <div>请在原文中补充说明后再整理。</div></div>}
-      {error && <div role="alert">{error}</div>}
-      {busy ? <button type="button" className="btn-ms btn-ms-ghost" onClick={()=>void api.cancel()}>取消整理</button> :
-        <button type="button" className="btn-ms btn-ms-primary" data-compose disabled={!input.text.trim()} onClick={()=>void compose()}>发送并整理</button>}
-    </>}
+  const sending=useRef(false)
+  const textarea=useRef<HTMLTextAreaElement>(null)
+  const model=connection.kind==='api'?connection.model:connection.kind==='chatgpt'?
+    (connection.models.find(m=>m.id===selected) ?? connection.models[0])!.id:''
+  function reset(keepInput:boolean) {
+    setTurns([])
+    setInclude(false)
+    if (!keepInput || !text) {
+      setText('')
+      setIntent('auto')
+    }
+  }
+  function fill(source:string,task:ComposeIntent) {
+    setText(source)
+    setIntent(task)
+    requestAnimationFrame(()=>{
+      textarea.current?.focus()
+      textarea.current?.setSelectionRange(source.length,source.length)
+    })
+  }
+  async function send() {
+    if (sending.current || connection.kind==='offline' || !text.trim()) return
+    sending.current=true
+    const provider=connection.kind==='agy'?'agy':(connection.kind==='api'?'API':'ChatGPT')+' · '+model
+    const turn:Turn={text,intent,provider,started:Date.now(),phase:'waiting'}
+    setTurns(list=>[...list,turn])
+    setText('')
+    setIntent('auto')
+    setInclude(false)
+    textarea.current?.focus()
+    function finish(result:Turn) {
+      setTurns(list=>list.map(item=>item===turn?result:item))
+    }
+    try {
+      const reply=await api.compose({world:view.world,branch:view.branch,rev:view.rev,connection:connection.id,
+        model,text,includeEntities:include,intent})
+      finish({...turn,phase:'done',reply})
+    } catch(e) {finish({...turn,phase:'failed',error:message(e)})}
+    finally {sending.current=false}
+  }
+  return {text,setText,intent,setIntent,turns,include,setInclude,connection,model,select,textarea,
+    pending:turns.at(-1)?.phase==='waiting',send,fill,reset}
+}
+
+type ConversationState=ReturnType<typeof useConversation>
+
+function Waiting({started}:{started:number}) {
+  const [seconds,setSeconds]=useState(0)
+  const [cancelling,setCancelling]=useState(false)
+  useEffect(()=>{
+    const id=setInterval(()=>setSeconds(Math.floor((Date.now()-started)/1000)),1000)
+    return ()=>clearInterval(id)
+  },[started])
+  return <div className="ai-wait">
+    <span className="ai-spinner" aria-hidden="true"/>
+    <span role="status">{cancelling?'正在取消…':'等待回复…'}</span>
+    <span className="mono" aria-hidden="true">{seconds} 秒</span>
+    <button type="button" className="btn-ms btn-ms-ghost" disabled={cancelling}
+      onClick={()=>{setCancelling(true);void api.cancel().catch(()=>setCancelling(false))}}>
+      取消请求
+    </button>
+  </div>
+}
+
+export function Conversation({view,chat,ready,write,canEdit,openForm}:{
+  view:WorldView,chat:ConversationState,ready:(draft:AuthorAction)=>void,write:(text:string)=>void,canEdit:boolean
+  openForm:(form:FormSuggestion)=>void
+}) {
+  const response=useRef<HTMLDivElement>(null)
+  const latest=chat.turns.at(-1)
+  useLayoutEffect(()=>{
+    const node=response.current
+    const feed=node?.closest('.manuscript-feed')
+    if (!node || !feed) return
+    // Keep the pending row visible, then start long replies at their first line.
+    if (latest?.phase==='waiting') feed.scrollTop=feed.scrollHeight
+    else node.scrollIntoView({block:'nearest'})
+  },[latest])
+  if (!latest) return null
+  return <section className="ai-thread" role="log" aria-label="本次 AI 对话" aria-live="polite">
+    {chat.turns.map((turn,i)=>{
+      const reply=turn.phase==='done'?turn.reply:undefined
+      const recover=turn.phase==='failed' || reply?.kind==='clarify'
+      return <article className="ai-turn" key={i}>
+        <div className="ai-request">
+          <div className="turn-meta">你</div>
+          <p className="turn-narrative">{turn.text}</p>
+        </div>
+        <div className="ai-reply" ref={turn===latest?response:null}>
+          <div className="turn-meta"><strong>{turn.provider}</strong>
+            {reply?.kind==='answer'?'创作手稿':reply?.kind==='author'?'建档草稿':reply?.kind==='clarify'?'需要补充':reply?.kind==='form'?'待核对':''}
+          </div>
+          {turn.phase==='waiting' && <Waiting started={turn.started}/>}
+          {turn.phase==='failed' && <p role="alert" className="turn-narrative">{turn.error}</p>}
+          {reply?.kind==='clarify' && <>
+            <p className="turn-narrative">{reply.question}</p>
+            {reply.candidates.map(id=><div key={id}>{view.nodes.find(n=>n.id===id)?.name} · {id}</div>)}
+          </>}
+          {recover && <button type="button" className="btn-ms btn-ms-ghost"
+            disabled={chat.pending || !!chat.text} title={chat.text?'请先处理输入框中的内容':'填入原文，可修改后再发送'}
+            onClick={()=>chat.fill(turn.text,turn.intent)}>{reply?'补充原文':'填回原文'}</button>}
+          {reply?.kind==='form' && <>
+            <p className="turn-narrative">请核对「{reply.label}」的对象和参数，预览后再决定是否落墨。</p>
+            <button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
+              onClick={()=>openForm(reply)}>核对{reply.label}</button>
+          </>}
+          {reply?.kind==='answer' && <>
+            <p className="turn-narrative">{reply.text}</p>
+            <button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
+              onClick={()=>write(reply.text)}>编辑手稿</button>
+          </>}
+          {reply?.kind==='author' && <>
+            <p className="turn-narrative">已整理 {reply.draft.edits.length} 条设定，尚未落墨。</p>
+            {canEdit ? <button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
+              onClick={()=>ready(reply)}>核对草稿</button> : <span className="model-note">请先在「批量建档」处理现有草稿。</span>}
+          </>}
+        </div>
+      </article>
+    })}
+  </section>
+}
+
+export function Composer({view,chat,openForm}:{view:WorldView,chat:ConversationState,openForm:(key:string)=>void}) {
+  const {connection:c,intent,setIntent,pending:busy,model,select,include,setInclude}=chat
+  const tools=useRef<HTMLDivElement>(null)
+  const offline=c.kind==='offline'
+  return <div className="ai-compose">
+    {intent==='extract' && <button type="button" className="source-tag" onClick={()=>setIntent('auto')}
+      aria-label="取消从手稿提取">从手稿提取 ×</button>}
+    <textarea ref={chat.textarea} className="composer-textarea" rows={3} value={chat.text}
+      aria-label="输入世界设定" maxLength={8192}
+      placeholder={busy?'可以先写下一条，收到回复后再发送。':'写下设定，或告诉我你想创作、修改或试演什么…'}
+      onChange={e=>{chat.setText(e.target.value);if (!e.target.value) setIntent('auto')}}/>
+    <div className="ai-send">
+      <button type="button" className="tools-toggle" popoverTarget="composer-tools" disabled={busy}>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M8 2.5v11M2.5 8h11"/>
+        </svg>工具
+      </button>
+      {include && <button type="button" className="source-tag" disabled={busy} onClick={()=>setInclude(false)}
+        aria-label="移除实体目录">实体目录 ×</button>}
+      {offline ?
+        <button type="button" className="btn-ms btn-ms-primary" data-compose
+          onClick={()=>document.querySelector<HTMLDialogElement>('#dialog-settings')?.showModal()}>连接 AI</button> :
+        <button type="button" className="btn-ms btn-ms-primary" data-compose disabled={busy || !chat.text.trim()}
+          title={'发送本条和模板结构'+(include?'及实体目录':'')+'，取消仍可能计费'}
+          onClick={()=>void chat.send()}>发送</button>}
+    </div>
+    <div id="composer-tools" popover="auto" className="composer-tools ms-scope" ref={tools}>
+      <div className="tools-heading">手动操作</div>
+      <div className="tool-grid">
+        {localForms(view).map(item=><button type="button" key={item.key} disabled={busy}
+          onClick={()=>{tools.current?.hidePopover();openForm(item.key)}}>{item.label}</button>)}
+      </div>
+      {!offline && <div className="send-options">
+        {c.kind==='chatgpt' && <label>模型<select value={model} disabled={busy} onChange={e=>select(e.target.value)}>
+          {c.models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
+        {!!view.nodes.length && <label className="model-check"><input type="checkbox" checked={include} disabled={busy}
+          onChange={e=>setInclude(e.target.checked)}/>本次附带实体目录（{view.nodes.length} 项）</label>}
+        <div className="model-note">默认只发送本条和模板结构。目录包含名称、类型与 ID。取消请求仍可能计费。</div>
+      </div>}
+    </div>
   </div>
 }

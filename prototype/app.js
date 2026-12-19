@@ -1960,7 +1960,7 @@ function bindGlobalEvents() {
   el.composerInput.addEventListener('input', () => {
     el.btnSend?.classList.toggle('ready', el.composerInput.value.trim().length > 0);
   });
-  el.composerModes.addEventListener('click', (e) => {
+  el.composerModes?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-mode]');
     if (!btn) return;
     state.composerMode = btn.dataset.mode;
@@ -1970,15 +1970,19 @@ function bindGlobalEvents() {
     renderTopbar();
   });
 
-  el.composerForm.addEventListener('submit', (e) => {
+  function submitComposer(e) {
     e.preventDefault();
+    if (desktopPreview && el.composerForm.hasAttribute('data-compose-local')) {
+      openWorldsDialog();
+      return;
+    }
     submitAuthorPrompt(el.composerInput.value);
-  });
+  }
+  el.composerForm.addEventListener('submit', submitComposer);
 
   el.composerInput.addEventListener('keydown', (e) => {
     if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      submitAuthorPrompt(el.composerInput.value);
+      submitComposer(e);
     }
   });
 
@@ -2034,7 +2038,7 @@ function bindGlobalEvents() {
       state.activeView = v.id;
       renderAll();
     }
-  });
+  }, {signal: previewEvents.signal});
 
   if (!desktopPreview) bindSplit(el.splitResizer);
 
@@ -2048,9 +2052,16 @@ function renderAll() {
   renderBottomTimeline();
 }
 
+const previewEvents = new AbortController();
+const graphObserver = new ResizeObserver(fitGraph);
+export function disposePreview() {
+  previewEvents.abort();
+  graphObserver.disconnect();
+}
+
 if (!desktopPreview) applyTheme(state.theme);
 bindGlobalEvents();
-new ResizeObserver(fitGraph).observe(el.observatoryStage);
+graphObserver.observe(el.observatoryStage);
 renderAll();
 requestAnimationFrame(() => {
   el.manuscriptFeed.scrollTop = el.manuscriptFeed.scrollHeight;

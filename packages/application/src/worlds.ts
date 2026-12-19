@@ -10,6 +10,11 @@ import { check } from './input'
 const json = JSON.stringify
 const hash = (value: unknown) => createHash('sha256').update(json(value)).digest('hex')
 const uuid = (): string => randomUUID()
+function archiveVersion(kind:Revision['action']['kind']) {
+  if (kind==='manuscript') return 5
+  if (kind==='remove' || kind==='relation') return 4
+  return kind==='author' ? 3 : 2
+}
 type Point = Parameters<WorldAPI['read']>[0]
 type Entry = Revision & { at: string }
 
@@ -186,8 +191,7 @@ export class Worlds {
         .get(world, first.rev)!.source)).seed)
       const source = this.db.prepare('SELECT source_id FROM lineage WHERE world_id=?').get(world)!.source_id
       const stored = this.db.prepare("SELECT spec FROM world_model WHERE world_id=? AND id='m1'").get(world)!
-      const format = history.some(r=>['remove','relation'].includes(r.action.kind)) ? 4 :
-        history.some(r=>r.action.kind==='author') ? 3 : 2
+      const format = history.reduce((version,r)=>Math.max(version,archiveVersion(r.action.kind)),2)
       const data = { format, version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
       const archive = json({ data, sha256: hash(data) })
       check(history.length <= 1000 && Buffer.byteLength(archive) <= archiveLimit, 'E_SIZE')
@@ -207,7 +211,9 @@ export class Worlds {
       const d = parse.fields(data, legacy ? keys : [...keys,'version'])
       const seed = legacy ? parse.storedSeed(d.seed) : parse.seed(d.seed)
       const template = templateFor(seed.template)
-      check(legacy ? seed.template === 'time-market' : (d.format === 2 || d.format === 3 || d.format === 4) && d.version === template.version)
+      const format=d.format
+      check(typeof format==='number' && Number.isInteger(format) && format>=1 && format<=5)
+      check(legacy ? seed.template === 'time-market' : d.version === template.version)
       check(hash(d.model) === hash(template.model))
       const history = d.history
       check(Array.isArray(history) && history.length && history.length <= 1000)
@@ -223,8 +229,7 @@ export class Worlds {
             this.initialize(world, parse.id(d.source), seed, rev, r.at)
           } else {
             const change = parse.change({ world, branch: r.branch, rev: r.parent, action: legacy ? parse.storedAction(r.action) : r.action })
-            check(change.action.kind!=='author' || d.format===3 || d.format===4)
-            check(!['remove','relation'].includes(change.action.kind) || d.format===4)
+            check(archiveVersion(change.action.kind)<=Math.max(2,format))
             check(this.apply(change, rev, r.at) === r.tick)
           }
         }

@@ -48,6 +48,8 @@ function close(row:Row,tick:number):Row {
 }
 
 function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'}>, id:string, tick:number): Row[] {
+  // The revision retains the prose. It introduces no facts or events.
+  if (action.kind === 'manuscript') return []
   if (action.kind === 'author') return authorChanges(t,rows,action,id,tick)
   const actors = rows.filter(r => r.kind === 'entity')
   if (action.kind==='remove') {

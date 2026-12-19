@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { AuthorAction, AuthorCommand, WorldView } from '../../contracts/src'
 import { Store } from '../../storage/src/database'
@@ -18,6 +19,34 @@ const credit = {op:'assert',subject:'@su',predicate:'timeCredit',holder:null,val
 const link = {op:'assert',subject:'@su',predicate:'memberOf',holder:null,target:'guild'} as const
 const market = ()=>db.create({template:'time-market',name:'集市'})
 const preview = (v:WorldView,action:AuthorAction)=>db.preview({world:v.world,branch:'trial',rev:v.rev,action})
+
+it('reviews, rejects and replays prose without mutating the graph, facts, events or clock',()=>{
+  const v=market()
+  const action={kind:'manuscript' as const,text:'潮汐国\n人们每年交出一个月的寿命。'}
+  const request={world:v.world,branch:'trial' as const,rev:v.rev,action}
+  for(const bad of [{...action,text:' '},{...action,text:'文'.repeat(8193)},{...action,command:person}]) {
+    expect(()=>db.preview({...request,action:bad})).toThrow('E_INPUT')
+  }
+  const p=db.preview(request)
+  expect(p.next).toEqual({nodes:v.nodes,links:v.links,beliefs:v.beliefs})
+  db.reject(p.id)
+  expect(db.read({world:v.world,branch:'canon'})).toEqual(v)
+  const approval=db.preview(request)
+  action.text='另一段文字'
+  const saved=db.accept(approval.id)
+  expect(saved.history.at(-1)?.action).toEqual({kind:'manuscript',text:'潮汐国\n人们每年交出一个月的寿命。'})
+  expect(saved).toMatchObject({...p.next,events:v.events,tick:v.tick,heads:{canon:v.rev}})
+  const next=db.accept(preview(saved,batch(person)).id)
+  const archive=db.exportArchive(v.world)
+  const {data}=JSON.parse(archive)
+  expect(data.format).toBe(5)
+  const {world}=db.importArchive(archive)
+  expect(db.read({world,branch:'trial'})).toEqual({...next,world})
+  expect(db.exportArchive(world)).toBe(archive)
+  data.format=4
+  const sha256=createHash('sha256').update(JSON.stringify(data)).digest('hex')
+  expect(()=>db.importArchive(JSON.stringify({data,sha256}))).toThrow('E_ARCHIVE')
+})
 
 it('resolves local refs, isolates belief, requires explicit inference approval and replays evidence',()=>{
   const v = market()

@@ -32,8 +32,8 @@ export function ToolbarControls({drawer, onToggle}: {drawer?:boolean, onToggle?:
   return <>
     <button className="provider-pill" id="btn-settings" aria-haspopup="dialog" title="外观、AI 连接与推演预算"
       onClick={() => document.querySelector<HTMLDialogElement>('#dialog-settings')?.showModal()}>
-      <span id="provider-dot" className={provider!=='offline' && onToggle ? 'status-dot canon' : 'status-dot muted'} />
-      <span id="provider-label">{onToggle ? {offline:'本地保存',api:'API',chatgpt:'ChatGPT',agy:'agy'}[provider] : '离线预览'}</span>
+      <span id="provider-dot" className={provider!=='offline' ? 'status-dot canon' : 'status-dot muted'} />
+      <span id="provider-label">{{offline:onToggle?'本地保存':'离线预览',api:'API',chatgpt:'ChatGPT',agy:'agy'}[provider]}</span>
     </button>
     <ThemeCycleButton/>
     <button className={'icon-btn-dark' + (drawer ? ' active' : '')} id="btn-toggle-drawer"

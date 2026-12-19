@@ -3,6 +3,8 @@
 .topbar button, .topbar nav, .cursor-pill, .perspective-group { app-region: no-drag; }
 [data-platform="darwin"] .topbar-left { padding-left: 84px; }
 .topbar-left, .topbar-right, .manuscript-composer { container-type: inline-size; }
+.demo-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; font-size: 12px; color: var(--ms-text-secondary); }
+.demo-mode button { flex: none; color: var(--ms-text-primary); }
 .topbar-right { gap: 6px; padding: 0 10px; }
 .view-tab { padding-inline: 8px; }
 .perspective-btn { padding-inline: 6px; }

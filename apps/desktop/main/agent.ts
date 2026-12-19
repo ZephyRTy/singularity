@@ -81,11 +81,23 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
         await save({...vault,saved:chosen})
       }
     } else if (options.kind==='chatgpt') {
-      fields(options,['kind'])
+      fields(options,options.newAccount===true?['kind','newAccount']:['kind'])
       const vault=await load()
       check(!vault.saved,'E_SAVED')
       await save(vault)
-      const session=await signIn(vault.host,vault.registration,url=>shell.openExternal(url),signal)
+      const previous=options.newAccount ? undefined : vault.registration
+      const session=await signIn(vault.host,previous,url=>shell.openExternal(url),signal,async client=>{
+        // Retain the verified registration until the replacement identity is validated.
+        if (vault.registration?.subject) return
+        vault.registration={client}
+        await save(vault)
+      }).catch(async error=>{
+        if (error instanceof Error && error.message==='E_GPT_CLIENT' && !vault.registration?.subject) {
+          delete vault.registration
+          await save(vault)
+        }
+        throw error
+      })
       chosen={kind:'chatgpt',session}
       vault.registration={client:session.client,subject:session.subject}
       await save({...vault,saved:chosen})
@@ -114,13 +126,13 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
   }
 
   async function compose(input:ComposeRequest,signal:AbortSignal) {
-    fields(input,['world','branch','rev','connection','text','model','includeEntities'])
-    const {world,branch,rev,connection,text,model,includeEntities}=input
+    fields(input,['world','branch','rev','connection','text','model','includeEntities','intent'])
+    const {world,branch,rev,connection,text,model,includeEntities,intent}=input
     const selected=current
     check(selected.kind!=='offline' && connection===selected.id,'E_CONNECTION')
     const view=worlds.read({world,branch,rev})
     check(view.heads[branch]===rev,'E_STALE')
-    const prompt=buildPrompt(view,text,includeEntities)
+    const prompt=buildPrompt(view,text,includeEntities,intent)
     let raw:string
     if (selected.kind==='agy') {
       check(model==='','E_CONNECTION')
@@ -138,7 +150,7 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
       raw=await responses(official,session.access,model,prompt,true,signal)
     }
     signal.throwIfAborted()
-    const reply=parseReply(raw,view,text,includeEntities)
+    const reply=parseReply(raw,view,text,includeEntities,intent)
     check(worlds.read({world,branch}).rev===rev,'E_STALE')
     if (reply.kind==='author') worlds.validateDraft({world,branch,rev,action:reply})
     return reply
