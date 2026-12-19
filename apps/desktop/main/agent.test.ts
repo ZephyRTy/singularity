@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shell, type BrowserWindow } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { vi, it, expect, afterEach } from 'vitest'
 import { Worlds } from '../../../packages/application/src/worlds'
@@ -62,7 +63,7 @@ it('rejects stale replies and stops an active request when the workbench reloads
   const info=await api.connect({...options,remember:false})
   if (info.kind!=='api') throw Error('missing API connection')
   const cursor={world:v.world,branch:v.branch,rev:v.rev}
-  const request={...cursor,text:'雾港',includeEntities:false,model:info.model,connection:info.id,intent:'auto' as const}
+  const request={...cursor,thread:randomUUID(),text:'雾港',includeEntities:false,model:info.model,connection:info.id,intent:'auto' as const}
   const fetch=vi.fn().mockImplementationOnce(async()=>{
     world.accept(world.preview({...cursor,action:{kind:'add',name:'港湾'}}).id)
     const text=JSON.stringify({kind:'clarify',question:'哪座港？',candidates:[]})
@@ -77,6 +78,49 @@ it('rejects stale replies and stops an active request when the workbench reloads
   await expect(pending).rejects.toThrow('E_CANCELLED')
   expect(world.read({world:v.world,branch:v.branch})).toEqual(latest)
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('continues successful exchanges only for the same connection, thread and world revision',async()=>{
+  const {api,world,win}=open()
+  const v=world.create({template:'time-market',name:'集市'})
+  const cursor={world:v.world,branch:v.branch,rev:v.rev}
+  const connect=async()=>{
+    const info=await api.connect({...options,remember:false})
+    if (info.kind!=='api') throw Error('missing API connection')
+    return info.id
+  }
+  const request={...cursor,connection:await connect(),model:options.model,thread:randomUUID(),
+    text:'设计一个国家',includeEntities:false,intent:'auto' as const}
+  const calls:{history?:unknown[],entities:unknown[]}[]=[]
+  vi.stubGlobal('fetch',async(_:string,init:RequestInit)=>{
+    const payload=JSON.parse(JSON.parse(String(init.body)).input[0].content[0].text)
+    calls.push(payload)
+    const text=payload.source==='失败'?'{}':JSON.stringify({kind:'answer',text:'潮汐国',recordIds:[]})
+    return Response.json({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]})
+  })
+  await api.compose({...request,includeEntities:true})
+  expect(calls[0]!.entities.length).toBeGreaterThan(0)
+  await expect(api.compose({...request,text:'失败'})).rejects.toThrow('E_RESPONSE')
+  await api.compose({...request,text:'它的首都？'})
+  expect(calls.at(-1)!.history).toEqual([{user:request.text,assistant:'潮汐国',kind:'answer'}])
+  expect(calls.at(-1)!.entities).toEqual([])
+  win.webContents.emit('did-start-navigation',{isMainFrame:true,isSameDocument:false})
+  await api.compose(request)
+  expect(calls.at(-1)!.history).toBeUndefined()
+  await api.disconnect()
+  request.connection=await connect()
+  await api.compose(request)
+  expect(calls.at(-1)!.history).toBeUndefined()
+  request.thread=randomUUID()
+  await api.compose(request)
+  expect(calls.at(-1)!.history).toBeUndefined()
+  world.accept(world.preview({...cursor,action:{kind:'manuscript',text:'编年史'}}).id)
+  request.rev=world.read({world:v.world,branch:v.branch}).rev
+  await api.compose(request)
+  expect(calls.at(-1)!.history).toBeUndefined()
+  const other=world.create({template:'time-market',name:'集市二'})
+  await api.compose({...request,world:other.world,rev:other.rev})
+  expect(calls.at(-1)!.history).toBeUndefined()
 })
 
 it('keeps the issued client across a rejected code, validates the new identity and restores after a catalog outage',async()=>{

@@ -1,6 +1,7 @@
 import { useRef } from 'react'
-import { draftEntityId, type AuthorAction, type AuthorCommand, type AuthorEdit, type WorldView } from '@singularity/contracts'
-import { managed, templateFor } from '../../../packages/templates/src'
+import { draftEntityId, type AuthorAction, type AuthorCommand, type AuthorEdit, type Edge, type WorldView } from '@singularity/contracts'
+import { dateLabel, DefinitionList } from './timeline'
+import { extend, managed, viewTemplate } from '../../../packages/templates/src'
 import './author.css'
 
 export function newDraft():AuthorAction {
@@ -16,7 +17,7 @@ export function withEvidence(input:AuthorAction):AuthorAction {
 type Props = {view:WorldView, input:AuthorAction, change:(next:AuthorAction)=>void}
 
 export function DraftEditor({view,input,change}:Props) {
-  const t = templateFor(view.template)
+  const t = extend(viewTemplate(view),input.draft.definitions??[])
   const {edits} = input.draft
   const next = useRef(0)
   const types = Object.entries(t.model.entityTypes)
@@ -52,6 +53,7 @@ export function DraftEditor({view,input,change}:Props) {
         onChange={e=>change({...input,text:e.target.value})}/>
     </label>
     <p className="text-muted-ms">请核对条目和原文。建档不推进时间，也不触发行动事件。</p>
+    <DefinitionList items={input.draft.definitions}/>
     {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
     {edits.map((edit,i)=>{
       const c = edit.command
@@ -90,7 +92,8 @@ export function DraftEditor({view,input,change}:Props) {
                 ? <select required value={String(c.value)} onChange={e=>set({...c,value:e.target.value===''?'':e.target.value==='true'})}>
                   <option value="">请选择</option><option value="true">是</option><option value="false">否</option>
                 </select>
-                : <input type="number" min={spec?.value?.minimum} required value={String(c.value)}
+                : spec?.value?.type==='string'?<input required maxLength={8192} value={String(c.value)} onChange={e=>set({...c,value:e.target.value})}/>:
+                  <input type="number" min={spec?.value?.minimum} required value={String(c.value)}
                   onChange={e=>set({...c,value:e.target.value===''?'':e.target.valueAsNumber})}/>}</label>
             </>}
           </>}
@@ -116,7 +119,7 @@ export function DraftReview({view,input,confirmed,onConfirm}:{
   view:WorldView
   input:AuthorAction,confirmed:number[],onConfirm:(list:number[])=>void
 }) {
-  const t = templateFor(view.template)
+  const t = extend(viewTemplate(view),input.draft.definitions??[])
   const names = new Map(view.nodes.map(n=>[n.id,n.name]))
   for (const {command:c} of input.draft.edits) if (c.op==='create') names.set(c.ref,c.name)
   function label(id:string) {
@@ -134,6 +137,7 @@ export function DraftReview({view,input,confirmed,onConfirm}:{
     <details className="evidence-fold"><summary>查看原文依据 <span>设定原文 ▾</span></summary>
       <p className="evidence-fold-body author-source">{input.text}</p>
     </details>
+    <DefinitionList items={input.draft.definitions}/>
     {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
     {input.draft.edits.map(({basis,evidence,command:c},i)=>{
       const inferred = basis==='inferred'
@@ -154,15 +158,37 @@ export function DraftReview({view,input,confirmed,onConfirm}:{
 }
 
 // Walk the selected cursor, never including a future edit or a sibling branch.
-export function Evidence({view,entity}:{view:WorldView,entity:string}) {
+export function Evidence({view,entity,edge}:{view:WorldView,entity:string,edge?:Edge}) {
   const history = new Map(view.history.map((r,i)=>[r.rev,{...r,index:i}]))
   const entries = []
-  let r = history.get(view.rev)
-  while (r) {
-    const {action,rev,index} = r
+  // Use the cut and retimed program, including inherited evidence at a fork root.
+  for(const e of (view.timeline?.entries??[]).slice().reverse()) {
+    if(e.tick===null || e.tick>view.tick || !e.subjects.includes(entity))continue
+    const r=history.get(e.id)
+    if(!r)continue
+    const {rev,index}=r
+    const action=r.action.kind==='date'?r.action.edit:r.action
+    if(action.kind==='relation' || action.kind==='link'){
+      const matches=(l:Edge|null)=>!!l && l.from===edge?.from && l.to===edge.to && l.key===edge.key
+      if(edge && (action.kind==='relation' ? !matches(action.edge) && !matches(action.replacement):
+        !matches({...action,key:viewTemplate(view).authoring!.edge})))continue
+      const edgeLabel=(l:Edge)=>{
+        const name=(id:string)=>view.nodes.find(n=>n.id===id)?.name??id
+        return name(l.from)+' → '+viewTemplate(view).model.predicates[l.key]?.label+' → '+name(l.to)
+      }
+      entries.push(<div className="drawer-section" key={rev}>
+        <strong>关系变更 · r{index} · {dateLabel(view,e.tick)}</strong>
+        {action.kind==='relation'?<>
+          <p>撤销 · {edgeLabel(action.edge)}</p>
+          {action.replacement && <p>建立 · {edgeLabel(action.replacement)}</p>}
+        </>:<p>建立 · {edgeLabel({...action,key:viewTemplate(view).authoring!.edge})}</p>}
+      </div>)
+    }
     if (action.kind==='author') {
       const refs = new Map(action.draft.edits.flatMap(({command:c},i)=>c.op==='create' ? [[c.ref,draftEntityId(rev,i)] as const] : []))
       const edits = action.draft.edits.filter(({command:c})=>{
+        if(edge)return c.op==='assert' && 'target' in c && c.predicate===edge.key &&
+          (refs.get(c.subject)??c.subject)===edge.from && (refs.get(c.target)??c.target)===edge.to
         const ids = c.op==='create' ? [c.ref] : [c.subject,c.holder,'target' in c ? c.target : null]
         return ids.some(id=>id && (refs.get(id) ?? id)===entity)
       })
@@ -170,14 +196,13 @@ export function Evidence({view,entity}:{view:WorldView,entity:string}) {
         <strong>建档依据 · r{index}</strong>
         {edits.map(({command:c,basis,evidence},i)=><div key={i}>
           <div className={basis==='inferred'?'local-delta':'text-muted-ob'}>
-            {basis==='inferred'?'已确认推断':'明示'} · {c.op==='create'?'新增'+c.name:templateFor(view.template).model.predicates[c.predicate]!.label}
+            {basis==='inferred'?'已确认推断':'明示'} · {c.op==='create'?'新增'+c.name:viewTemplate(view).model.predicates[c.predicate]!.label}
             {c.op==='assert' && c.holder && ' · 角色信念'}
           </div>
           {evidence.map((e,j)=><div key={j} className="author-source">{e.quote}</div>)}
         </div>)}
       </div>)
     }
-    r = r.parent ? history.get(r.parent) : undefined
   }
   return <>{entries}</>
 }

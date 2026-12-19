@@ -22,6 +22,7 @@
 .ai-reply strong { color: var(--canon-light); font-weight: 600; }
 .ai-reply .btn-ms { justify-self: start; font-size: 12px; }
 .ai-wait, .ai-send { display: flex; align-items: center; gap: 8px; }
+.ai-send { flex-wrap: wrap; gap: 4px; }
 .ai-wait { color: var(--ms-text-secondary); }
 .ai-wait .mono { font-size: 12px; }
 .ai-wait button, .ai-send .btn-ms-primary { margin-left: auto; flex: none; }

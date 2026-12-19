@@ -1,7 +1,7 @@
 import type { AuthorAction } from '../../contracts/src'
 import { draftEntityId } from '../../contracts/src'
 import type { Row } from '../../storage/src/database'
-import { managed, type Template } from '../../templates/src'
+import { managed, templateFor, type Template } from '../../templates/src'
 import { check } from './input'
 
 // A draft is a same-tick correction. Resolve references within this revision
@@ -54,7 +54,8 @@ export function authorChanges(t:Template, rows:Row[], action:AuthorAction, rev:s
     if (spec.value.type==='integer') {
       check(typeof value==='number' && Number.isSafeInteger(value) &&
         value >= (spec.value.minimum ?? Number.MIN_SAFE_INTEGER),'E_TYPE')
-    } else check(spec.value.type==='boolean' && typeof value==='boolean','E_TYPE')
+    } else if (spec.value.type==='string') check(typeof value==='string' && value.trim() && value.length<=8192,'E_TYPE')
+    else check(spec.value.type==='boolean' && typeof value==='boolean','E_TYPE')
     const slot = JSON.stringify([subject,key,holder])
     check(!touched.has(slot),'E_DUPLICATE')
     touched.add(slot)
@@ -63,7 +64,7 @@ export function authorChanges(t:Template, rows:Row[], action:AuthorAction, rev:s
     const payload = JSON.stringify(value)
     if (old?.payload===payload) continue
     // Existing lifecycle flags must still pass the action guards (e.g. death).
-    check(!old || holder!==null || typeof value!=='boolean','E_PROTECTED')
+    check(!old || holder!==null || typeof value!=='boolean'||!Object.hasOwn(templateFor(t.key).model.predicates,key),'E_PROTECTED')
     if (old && old.valid_from===tick) {
       changes.push({...old,payload,event_id:null})
     } else {

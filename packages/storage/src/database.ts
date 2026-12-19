@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import schema from '../../../docs/reference/schema.sql?raw'
 import asOf from '../../../docs/reference/as-of.sql?raw'
@@ -17,7 +18,7 @@ export interface Row {
 
 export class Store {
   readonly db: DatabaseSync
-  constructor(file: string) {
+  constructor(private readonly file: string) {
     this.db = new DatabaseSync(file)
     try {
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;')
@@ -29,12 +30,19 @@ export class Store {
             world_id TEXT PRIMARY KEY REFERENCES world(id), source_id TEXT NOT NULL
           ) STRICT;
           PRAGMA user_version=1;`)
-        } else if (version !== 1) throw Error('E_DATABASE_VERSION')
+        } else if (version !== 1 && version !== 2) throw Error('E_DATABASE_VERSION')
       })
     } catch (error) {
       this.db.close()
       throw error
     }
+  }
+
+  // VACUUM must run outside the transaction that first enables v2 commands.
+  prepareUpgrade() {
+    if (this.file === ':memory:' || this.db.prepare('PRAGMA user_version').get()?.user_version !== 1) return
+    if (!this.db.prepare('SELECT 1 FROM world LIMIT 1').get()) return
+    this.db.prepare('VACUUM INTO ?').run(this.file + '.v1-' + randomUUID() + '.bak')
   }
 
   transaction<T>(work: () => T): T {
@@ -47,6 +55,17 @@ export class Store {
       this.db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  records(world:string,rev:string) {
+    return this.db.prepare(`WITH RECURSIVE ancestors(id,depth) AS (
+      SELECT ?,0 UNION ALL SELECT parent_rev,depth+1 FROM revision JOIN ancestors
+      ON revision.id=ancestors.id WHERE world_id=? AND parent_rev IS NOT NULL
+    ), ranked AS (
+      SELECT v.*,row_number() OVER(PARTITION BY record_id ORDER BY depth) priority
+      FROM record_version v JOIN ancestors ON v.rev=ancestors.id WHERE v.world_id=?
+    ) SELECT record_id,kind,type_key,valid_from,valid_to,subject_id,target_id,holder_id,event_id,payload
+      FROM ranked WHERE priority=1 AND kind!='tombstone' ORDER BY record_id`).all(rev,world,world) as unknown as Row[]
   }
 
   active(world: string, rev: string, tick: number) {

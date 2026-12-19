@@ -1,0 +1,30 @@
+.time-bar {display:flex;align-items:center;gap:10px;min-height:42px;padding:5px 16px;border-top:1px solid var(--ob-border);font-size:12px;color:var(--ob-text-secondary);font-variant-numeric:tabular-nums}
+.time-bar form input {width:76px;padding:4px 6px;border:1px solid var(--ob-border);border-radius:5px;background:transparent;color:inherit}
+.time-bar button,.revision-list button {font:inherit;color:inherit;padding:4px;border-radius:4px;text-align:left;cursor:pointer}
+.time-bar button:hover,.revision-list button:hover {color:var(--ob-text-primary);background:var(--ob-surface-hover)}
+.time-scale {flex:1;min-width:54px;position:relative;display:grid;align-items:center}
+.time-scale input {width:100%;margin:0;accent-color:var(--canon-light);cursor:ew-resize;z-index:1}
+.time-scale div {position:absolute;inset:0 7px;pointer-events:none}
+.time-scale i {position:absolute;top:-3px;width:2px;height:4px;background:var(--canon-light)}
+.local-fields .wide,.definitions {grid-column:1/-1}
+.local-fields p {font-size:12px;color:var(--ms-text-secondary)}
+.definitions {color:var(--canon-light);font-size:13px;overflow-wrap:anywhere}
+.local-subview select {color:inherit;background:var(--ob-surface);padding:6px 10px;border:1px solid var(--ob-border);border-radius:6px}
+.local-subview .revision-list li {overflow-wrap:anywhere}
+
+.local-world .ruler-track {overflow:auto;white-space:nowrap}
+.local-world .bottom-timeline {max-height:30vh;overflow:auto}
+.local-world .local-track>span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.local-world select.local-perspective {border:0;background:transparent;max-width:45%;text-overflow:ellipsis}
+.time-scale input[type=range] {appearance:none;height:20px;background:transparent}
+.time-scale input::-webkit-slider-runnable-track {height:2px;background:var(--ob-border)}
+.time-scale input::-webkit-slider-thumb {appearance:none;width:11px;height:11px;margin-top:-5px;border-radius:50%;background:var(--ob-surface);border:3px solid var(--canon-light)}
+.time-scale input:disabled {opacity:.55;cursor:default}
+.time-scale i {top:2px}
+.time-scale::before,.time-scale::after {position:absolute;top:13px;font-size:9px;opacity:.8}
+.time-scale::before {content:attr(data-start)}
+.time-scale::after {right:0;content:attr(data-end)}
+.local-subview .revision-list {gap:0;margin-top:14px}
+.local-subview .revision-list li {padding:0 0 15px 14px;border:0;border-left:1px solid var(--ob-border);position:relative}
+.local-subview .revision-list li::before {content:'';position:absolute;left:-4px;top:10px;width:7px;height:7px;background:var(--canon-light);border-radius:50%}
+.local-subview .revision-list p {white-space:pre-wrap;padding-left:4px}

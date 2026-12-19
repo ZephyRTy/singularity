@@ -1,5 +1,5 @@
 import { authorChanges } from './author'
-import type { Action, Projection, Seed, WorldEvent } from '../../contracts/src'
+import type { BaseAction as Action, Projection, Seed, WorldEvent } from '../../contracts/src'
 import type { Row } from '../../storage/src/database'
 import { intents, type Template } from '../../templates/src'
 import { project, settle } from '../../world-engine/src/settle.mjs'
@@ -31,13 +31,15 @@ export function initial(t: Template, seed: Seed) {
   return rows
 }
 
-export function eventsOf(rows: Row[]): WorldEvent[] {
+export function eventsOf(rows: Row[],order:{id:string}[]=[]): WorldEvent[] {
+  const rank=new Map(order.map((r,i)=>['e-'+r.id,i]))
+  const at=(id:string)=>rank.get(id.split(':')[0]!)??0
   return rows.filter(r => r.kind === 'event').map(r => {
     const p = JSON.parse(r.payload!)
     // Old transfer event payloads used inline arguments.
     return {id:r.record_id,tick:r.valid_from,type:r.type_key,seq:p.seq ?? 1,
-      args:p.args ?? {from:p.from,to:p.to,amount:p.amount},cause:p.cause ?? null,rule:p.rule ?? null}
-  }).sort((a,b) => a.tick - b.tick || a.seq - b.seq)
+      writes:p.writes??[],args:p.args ?? {from:p.from,to:p.to,amount:p.amount},cause:p.cause ?? null,rule:p.rule ?? null}
+  }).sort((a,b) => a.tick - b.tick || at(a.id)-at(b.id) || a.seq - b.seq)
 }
 
 // Close earlier intervals. For a correction at the same tick, suppress the

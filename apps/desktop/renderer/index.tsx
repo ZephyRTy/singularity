@@ -85,6 +85,8 @@ function Library({ worlds, onOpen }: LibraryProps) {
       <button className="icon-btn-dark" data-close-dialog aria-label="关闭世界库">✕</button>
     </div>
     <div className="dialog-body" id="dialog-worlds-body">
+      {!worlds.length && <div className="flex-between"><strong>创造新世界</strong>
+        <button className="btn-ob btn-ob-ghost" data-close-dialog>探索示例</button></div>}
       <LocalLibrary worlds={worlds} onOpen={onOpen}/>
       <strong>演示模板 · 修改不保存</strong>
       <div className="dialog-grid">
@@ -189,6 +191,10 @@ async function bootstrap() {
   flushSync(() => root.render(<Workbench info={info} worlds={worlds} onOpen={openForCompose}/>))
   // The prototype controller binds to the mounted view slots once per window.
   const demo=await import('../../../prototype/app.js')
+  if(!worlds.length && !localStorage.getItem('singularity.intro')){
+    document.querySelector<HTMLDialogElement>('#dialog-worlds')?.showModal()
+    localStorage.setItem('singularity.intro','1')
+  }
 }
 
 bootstrap().catch(error => {

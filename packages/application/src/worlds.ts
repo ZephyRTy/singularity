@@ -6,11 +6,20 @@ import { Store, type Row } from '../../storage/src/database'
 import type { Approval, Seed, Change, Revision, WorldView, Proposal, WorldAPI } from '../../contracts/src'
 import * as parse from './input'
 import { check } from './input'
+import { active, impacts, modelFor, program, replay } from './timeline'
+import type { At, Slice, Branch } from '../../contracts/src'
+import type { Template } from '../../templates/src'
 
+function forkBranch(id:string):Branch{return `trial-${id}`}
+function baseEdit(action:Change['action']){return action.kind==='date'?action.edit:action}
+
+
+const replayVersion='wdl-0.2/timeline-1'
 const json = JSON.stringify
 const hash = (value: unknown) => createHash('sha256').update(json(value)).digest('hex')
 const uuid = (): string => randomUUID()
 function archiveVersion(kind:Revision['action']['kind']) {
+  if (['note','advance','date','fork','move','define','calendar'].includes(kind)) return 6
   if (kind==='manuscript') return 5
   if (kind==='remove' || kind==='relation') return 4
   return kind==='author' ? 3 : 2
@@ -30,6 +39,7 @@ export class Worlds {
 
   create(input: Seed) {
     const seed = parse.seed(input)
+    if (seed.origin) this.store.prepareUpgrade()
     return this.store.transaction(() => {
       const world = uuid()
       this.initialize(world, world, seed, uuid(), new Date().toISOString())
@@ -40,7 +50,7 @@ export class Worlds {
   private initialize(world: string, source: string, seed: Seed, rev: string, at: string) {
     const template = templateFor(seed.template)
     const model = template.model
-    this.db.prepare('INSERT INTO world VALUES (?,?,?)').run(world, seed.name, template.defaultTickUnit)
+    this.db.prepare('INSERT INTO world VALUES (?,?,?)').run(world, seed.name, seed.origin?.unit??template.defaultTickUnit)
     this.db.prepare('INSERT INTO lineage VALUES (?,?)').run(world, source)
     this.db.prepare('INSERT OR IGNORE INTO template_release VALUES (?,?,?)')
       .run(template.key, template.version, json(template))
@@ -51,18 +61,26 @@ export class Worlds {
       initial(template,seed), seed)
   }
 
-  private persist(world: string, entry: Entry, rows: Row[], seed?: Seed, imported = false) {
+  private persist(world: string, entry: Entry, rows: Row[], seed?: Seed, imported = false, model?:Template['model']) {
     const { rev, parent, branch, tick, action, at } = entry
+    if(seed?.origin||archiveVersion(action.kind)===6||model)this.db.exec('PRAGMA user_version=2')
     const source = seed ? { seed } : { type: imported ? 'import' : 'manual' }
     const evidence = action.kind === 'author' ? {
-      ...source, text:action.text, assumptions:action.draft.assumptions,
+      ...source, text:action.text, definitions:action.draft.definitions, assumptions:action.draft.assumptions,
       edits:action.draft.edits.map(({basis,evidence})=>({basis,evidence}))
     } : source
     const commands = action.kind === 'author' ? action.draft.edits.map(e=>e.command) : [action]
     this.db.prepare("INSERT INTO proposal VALUES (?,?,?,?,'author',?,?,NULL)")
       .run(world, rev, branch, parent, json(evidence), json(commands))
-    this.db.prepare("INSERT INTO revision VALUES (?,?,?,?,'m1',?,'author',?)")
-      .run(world, rev, rev, parent, tick, at)
+    const sourceRev=action.kind==='fork'?action.source:parent
+    let modelId=sourceRev?String(this.db.prepare('SELECT model_id FROM revision WHERE world_id=? AND id=?').get(world,sourceRev)!.model_id):'m1'
+    if(model){
+      this.db.prepare(`INSERT INTO world_model SELECT world_id,?,id,template_key,template_version,?
+        FROM world_model WHERE world_id=? AND id=?`).run(rev,json(model),world,modelId)
+      modelId=rev
+    }
+    this.db.prepare("INSERT INTO revision VALUES (?,?,?,?,?,?,'author',?)")
+      .run(world, rev, rev, parent, modelId, tick, at)
     this.store.append(world, rev, rows)
   }
 
@@ -74,11 +92,11 @@ export class Worlds {
       const commands = JSON.parse(String(r.commands))
       const source = JSON.parse(String(r.source))
       const input = source.edits ? {kind:'author',text:source.text,draft:{
-        kind:'draft',assumptions:source.assumptions,
+        kind:'draft',assumptions:source.assumptions,...(source.definitions?{definitions:source.definitions}:{}),
         edits:commands.map((command:unknown,i:number)=>({command,...source.edits[i]}))
       }} : commands[0]
       return {rev:String(r.rev),parent:r.parent as string|null,branch:parse.branch(r.branch),
-        tick:Number(r.tick),action:r.parent===null ? {kind:'create' as const} : parse.storedAction(input),at:String(r.at)}
+        tick:Number(r.tick),action:r.parent===null && input.kind==='create' ? {kind:'create' as const} : parse.storedAction(input),at:String(r.at)}
     })
   }
 
@@ -104,8 +122,45 @@ export class Worlds {
     const rows = this.store.active(world, rev, tick)
     const t = this.definition(world,rev)
     const name = String(this.db.prepare('SELECT name FROM world WHERE id=?').get(world)!.name)
-    return { world, branch, heads, rev, history, tick, name, template:t.key,
-      events:eventsOf(rows), ...project(t.model,rows) }
+    const {entries:items,clock,definitions,calendar}=program(t,history,rev)
+    const origin=this.seed(world).origin
+    if(origin && !calendar.name)Object.assign(calendar,{name:'起点历',anchor:origin.year,unit:origin.unit})
+    return { world, branch, heads, rev, history, tick, name, template:t.key, timeline:{clock,entries:items,definitions,calendar},
+      events:eventsOf(rows,items), ...project(t.model,rows) }
+  }
+
+  readAt(input:At):Slice {
+    parse.fields(input,['world','branch','rev','at',...(input?.perspective===undefined?[]:['perspective'])])
+    const {world,branch,rev,perspective}=input
+    const v=this.read({world,branch,rev})
+    const at=parse.tick(input.at)
+    check(at<=v.tick,'E_TIME_RANGE')
+    const rows=this.store.active(world,rev,at)
+    const model=this.definition(world,rev).model
+    const snapshot:Slice={...project(model,rows),tick:at,clock:v.tick,events:eventsOf(rows,v.timeline!.entries)}
+    if(perspective===undefined||perspective==='author')return snapshot
+    const self=snapshot.nodes.find(n=>n.id===perspective)
+    check(self,'E_SCOPE')
+    // Until visibility policies exist only the holder and explicitly held beliefs are known.
+    const beliefs=snapshot.beliefs.filter(b=>b.holder===perspective)
+    const ids=new Set([self.id,...beliefs.map(b=>b.subject)])
+    return {tick:at,clock:at,events:[],beliefs,links:[],nodes:snapshot.nodes.filter(n=>ids.has(n.id))
+      .map(n=>({...n,values:Object.fromEntries(beliefs.filter(b=>b.subject===n.id).map(b=>[b.key,b.value]))}))}
+  }
+
+  timeline(input:Parameters<WorldAPI['timeline']>[0]){
+    parse.fields(input,['world','branch','rev','from','to',...(['offset','entity'].filter(k=>Object.hasOwn(input,k)))])
+    const {world,branch,rev,entity,offset=0}=input
+    const from=parse.tick(input.from),to=parse.tick(input.to)
+    check(from<to && Number.isSafeInteger(offset) && offset>=0,'E_TIME_RANGE')
+    check(entity===undefined || typeof entity==='string')
+    return this.read({world,branch,rev}).timeline!.entries.filter(e=>e.tick!==null &&
+      e.tick<to && (e.end===null?e.tick>=from:e.end>from) && (!entity||e.subjects.includes(entity))).slice(offset,offset+100)
+  }
+
+  private seed(world:string) {
+    return parse.storedSeed(JSON.parse(String(this.db.prepare(`SELECT source FROM proposal
+      WHERE world_id=? AND branch_id='canon' AND base_rev IS NULL`).get(world)!.source)).seed)
   }
 
   private definition(world:string, rev:string) {
@@ -117,18 +172,97 @@ export class Worlds {
     return { ...t, model:JSON.parse(String(row.spec)) as typeof t.model, tick:Number(row.tick) }
   }
 
-  private calculate(change: Change, proposal: string) {
-    const { world, rev, branch, action } = change
-    const heads = this.heads(world)
-    check((heads[branch] ?? heads.canon) === rev, 'E_STALE')
-    const t = this.definition(world,rev)
-    return calculate(t,this.store.active(world,rev,t.tick),action,proposal,t.tick)
+  private calculate(change: Change, proposal: string):{
+    changes:Row[],next:Proposal['next'],events:Proposal['events'],tick:number,impact?:string[],
+    before?:Proposal['before'],model?:Template['model']
+  } {
+    const {world,rev,branch,action:a}=change
+    const heads=this.heads(world)
+    const fork=a.kind==='fork'
+    if(fork){
+      check(a.source===rev && heads[branch],'E_REVISION')
+      this.read({world,branch,rev})
+    }else check((branch==='trial'?heads.trial??heads.canon:heads[branch])===rev,'E_STALE')
+    const t=this.definition(world,rev)
+    const edit=baseEdit(a)
+    const defs=edit.kind==='define'?edit.definitions:edit.kind==='author'?edit.draft.definitions:undefined
+    if(defs){
+      const base=templateFor(t.key).model
+      const count=(m:typeof base)=>Object.keys(m.entityTypes).length+Object.keys(m.predicates).length
+      check(count(t.model)-count(base)+defs.length<=256,'E_LIMIT')
+    }
+    const nextT=defs?modelFor(t,defs):t
+    const model=defs?nextT.model:undefined
+    const rows=this.store.active(world,rev,t.tick)
+    if(a.kind!=='move' && a.kind!=='date' && !fork && a.kind!=='advance' && a.kind!=='calendar' && a.kind!=='define' && a.kind!=='note'){
+      const result=calculate(nextT,rows,a,proposal,t.tick)
+      parse.tick(result.tick)
+      return {...result,model}
+    }
+    if(fork || a.kind==='date')check(a.tick<=t.tick,'E_TIME_RANGE')
+    if(a.kind==='advance')check(a.tick>t.tick,'E_TIME_RANGE')
+    const tick=fork||a.kind==='advance'?a.tick:t.tick
+    const history=this.history(world)
+    const prev=program(t,history,rev)
+    const next=program(nextT,[...history,{rev:proposal,parent:fork?null:rev,branch,tick,action:a}],proposal)
+    const impact=impacts(prev,next)
+    if(a.kind==='date' && a.until){
+      const end=next.entries.find(e=>e.id===a.until!.ref)!
+      const item=a.edit.kind==='author'?a.edit.draft.edits[a.until.index]?.command:a.edit
+      check(item && 'name' in item,'E_REF')
+      impact.push(item.name+' 的存续期截至「'+end.title+'」开始时，届时结束相关属性与关系。')
+    }
+    if(a.kind==='note'){
+      const e=next.entries.find(e=>e.id===proposal)!
+      impact.push(e.tick===null?'时间待定，不改变图谱':e.tick>tick?'未来计划，不自动执行':'只记录纪事，不改变图谱')
+    }
+    if(a.kind==='define'||a.kind==='calendar'||a.kind==='note'||a.kind==='advance'){
+      return {model,impact,tick,changes:[],events:[],next:project(nextT.model,rows)}
+    }
+    const seed=this.seed(world)
+    const prior=this.store.records(world,rev)
+    let rebuilt:Row[]
+    try { rebuilt=replay(nextT,seed,next) }
+    catch(e) {
+      if(a.kind==='move'||fork||a.tick<t.tick)throw Error('E_HISTORY_IMPACT')
+      throw e
+    }
+    const original=new Map(prior.map(r=>[r.record_id,r]))
+    const after=new Map(rebuilt.map(r=>[r.record_id,r]))
+    const changes:Row[]=[]
+    const tuple=(r:Row)=>json([r.kind,r.type_key,r.valid_from,r.valid_to,r.subject_id,r.target_id,r.holder_id,r.event_id,r.payload])
+    for(const row of rebuilt){
+      const old=original.get(row.record_id)
+      if(!fork && old && tuple(old)===tuple(row))continue
+      if(!fork && old?.kind==='event' && old.payload!==row.payload){
+        // Legacy events have no before-values.
+        const comparable=(payload:string)=>JSON.stringify(JSON.parse(payload),(k,v)=>k==='before'?undefined:v)
+        if(comparable(old.payload!)===comparable(row.payload!)){changes.push(row);continue}
+        check(branch!=='canon','E_HISTORY_IMPACT')
+        impact.push('重新结算 · '+t.model.eventTypes[row.type_key]!.label+' · '+row.valid_from)
+      }
+      changes.push(row)
+    }
+    if(!fork)for(const r of prior)if(!after.has(r.record_id)){
+      check(r.kind!=='event'||branch!=='canon','E_HISTORY_IMPACT')
+      changes.push({kind:'tombstone',type_key:r.type_key,record_id:r.record_id,valid_from:r.valid_from})
+    }
+    const focus=a.kind==='move'?next.entries.find(e=>e.id===a.ref)?.tick??tick:a.tick
+    const at=Math.min(focus,tick)
+    if(!fork && (a.kind==='move'||at<t.tick)){
+      const start=a.kind==='move'?Math.min(at,prev.entries.find(e=>e.id===a.ref)?.tick??at):at
+      for(const e of next.entries)if(e.tick!==null && e.tick>=start && e.id!==proposal)
+        impact.push('复核 · '+e.tick+' · '+e.title)
+    }
+    const order=(x:Row,y:Row)=>x.record_id<y.record_id?-1:x.record_id>y.record_id?1:0
+    return {changes,model,tick,impact,events:fork?[]:eventsOf(changes.filter(r=>r.kind==='event'),next.entries),
+      before:project(t.model,active(prior,at)),next:project(nextT.model,active(rebuilt,at).sort(order))}
   }
 
   // Validate AI output against the bound revision without creating an approval handle.
   validateDraft(input:Change) {
     const change=parse.change(input)
-    check(change.action.kind==='author','E_DRAFT')
+    check(baseEdit(change.action).kind==='author','E_DRAFT')
     this.calculate(change,uuid())
   }
 
@@ -139,7 +273,13 @@ export class Worlds {
     // One workbench window has one active review. Never trust a renderer-supplied diff.
     this.pending.clear()
     this.pending.set(id, { change, digest: hash(result) })
-    return { id, next: result.next, tick: result.tick, events:result.events }
+    return { id, impact:result.impact,before:result.before, next: result.next, tick: result.tick, events:result.events }
+  }
+
+  recover(input:string):Change|null {
+    const world=parse.id(input)
+    const pending=this.pending.values().next().value
+    return pending?.change.world===world ? structuredClone(pending.change) : null
   }
 
   reject(id: string) {
@@ -150,10 +290,16 @@ export class Worlds {
     const result = this.calculate(change, rev)
     if (digest) check(digest === hash(result), 'E_STALE')
     const { branch, world, action } = change
+    if(action.kind==='fork'){
+      const target=forkBranch(rev)
+      this.db.prepare("INSERT INTO branch VALUES (?,?,?,'sandbox',?,NULL)").run(world,target,action.name,action.source)
+      this.persist(world,{rev,branch:target,parent:null,tick:result.tick,action,at},result.changes,undefined,!digest)
+      return result.tick
+    }
     if (branch === 'trial' && !this.heads(world).trial) {
       this.db.prepare("INSERT INTO branch VALUES (?,'trial','试演','sandbox',?,?)").run(world, change.rev, change.rev)
     }
-    this.persist(world, { rev, branch, parent: change.rev, tick: result.tick, action, at }, result.changes, undefined, !digest)
+    this.persist(world, { rev, branch, parent: change.rev, tick: result.tick, action, at }, result.changes, undefined, !digest,result.model)
     return result.tick
   }
 
@@ -169,13 +315,15 @@ export class Worlds {
       return this.read({ world: String(receipt.world_id), branch: parse.branch(receipt.branch_id), rev: id })
     }
     const { world, branch, action } = review.change
-    const required = action.kind==='author' ? action.draft.edits.flatMap((e,i)=>e.basis==='inferred'?[i]:[]) : []
+    const edit=baseEdit(action)
+    const required = edit.kind==='author' ? edit.draft.edits.flatMap((e,i)=>e.basis==='inferred'?[i]:[]) : []
     const confirmed = request.confirmed
     check(Array.isArray(confirmed) && confirmed.length===required.length &&
       required.every(i=>confirmed.includes(i)),'E_CONFIRM')
+    if (archiveVersion(action.kind)===6 || (edit.kind==='author' && edit.draft.definitions)) this.store.prepareUpgrade()
     const view = this.store.transaction(() => {
       this.apply(review.change, id, new Date().toISOString(), review.digest)
-      return this.read({ world, branch })
+      return this.read({ world, branch:action.kind==='fork'?forkBranch(id):branch })
     })
     this.pending.delete(id)
     return view
@@ -191,8 +339,8 @@ export class Worlds {
         .get(world, first.rev)!.source)).seed)
       const source = this.db.prepare('SELECT source_id FROM lineage WHERE world_id=?').get(world)!.source_id
       const stored = this.db.prepare("SELECT spec FROM world_model WHERE world_id=? AND id='m1'").get(world)!
-      const format = history.reduce((version,r)=>Math.max(version,archiveVersion(r.action.kind)),2)
-      const data = { format, version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
+      const format = seed.origin ? 6 : history.reduce((version,r)=>Math.max(version,r.action.kind==='author' && r.action.draft.definitions?6:archiveVersion(r.action.kind)),2)
+      const data = { format, ...(format===6?{replayVersion}:{}), version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
       const archive = json({ data, sha256: hash(data) })
       check(history.length <= 1000 && Buffer.byteLength(archive) <= archiveLimit, 'E_SIZE')
       return archive
@@ -208,15 +356,21 @@ export class Worlds {
       check(data && typeof data === 'object' && hash(data) === sha256)
       const legacy = 'format' in data && data.format === 1
       const keys = ['format','source','model','seed','heads','history']
+      if('format' in data && data.format===6){
+        keys.push('replayVersion')
+        check('replayVersion' in data && data.replayVersion===replayVersion)
+      }
       const d = parse.fields(data, legacy ? keys : [...keys,'version'])
       const seed = legacy ? parse.storedSeed(d.seed) : parse.seed(d.seed)
       const template = templateFor(seed.template)
       const format=d.format
-      check(typeof format==='number' && Number.isInteger(format) && format>=1 && format<=5)
+      check(typeof format==='number' && Number.isInteger(format) && format>=1 && format<=6)
+      check(!seed.origin || format===6)
       check(legacy ? seed.template === 'time-market' : d.version === template.version)
       check(hash(d.model) === hash(template.model))
       const history = d.history
       check(Array.isArray(history) && history.length && history.length <= 1000)
+      if (format===6) this.store.prepareUpgrade()
       return this.store.transaction(() => {
         const world = uuid()
         for (const [i, raw] of history.entries()) {
@@ -228,7 +382,15 @@ export class Worlds {
               parse.fields(r.action, ['kind']).kind === 'create')
             this.initialize(world, parse.id(d.source), seed, rev, r.at)
           } else {
+            if(format===6 && r.parent===null){
+              const a=parse.storedAction(r.action)
+              check(a.kind==='fork' && r.branch===forkBranch(rev))
+              const source=this.db.prepare('SELECT branch_id FROM proposal WHERE world_id=? AND id=?').get(world,a.source)
+              check(source && this.apply({world,branch:parse.branch(source.branch_id),rev:a.source,action:a},rev,r.at)===r.tick)
+              continue
+            }
             const change = parse.change({ world, branch: r.branch, rev: r.parent, action: legacy ? parse.storedAction(r.action) : r.action })
+            check(change.action.kind!=='fork' && (format===6 || change.action.kind!=='author'||!change.action.draft.definitions))
             check(archiveVersion(change.action.kind)<=Math.max(2,format))
             check(this.apply(change, rev, r.at) === r.tick)
           }

@@ -136,7 +136,7 @@ export function suggestedForms(t:Template) {
 }
 
 export function localForms(view:WorldView) {
-  const t=templateFor(view.template)
+  const t=viewTemplate(view)
   const list:{key:string,label:string}[]=[]
   for (const form of suggestedForms(t)) {
     if (!view.nodes.length || (form.key==='relation' && !view.links.length)) continue
@@ -152,6 +152,8 @@ export function localForms(view:WorldView) {
     if (view.nodes.length>1) list.push({key:'link',label:'建立关联'})
   }
   list.push({key:'author',label:'批量建档'})
+  if(view.timeline)list.push({key:'note',label:'记录纪事'},{key:'advance',label:'推进时间'},
+    {key:'move',label:'调整时间'},{key:'calendar',label:'设置纪年'},{key:'define',label:'扩展世界模型'},{key:'fork',label:'从此处试演'})
   return list
 }
 
@@ -159,4 +161,39 @@ export function localForms(view:WorldView) {
 export function managed(t:Template, key:string) {
   return !!t.model.predicates[key]?.derive || Object.values(t.model.rules ?? {})
     .some(r=>r.effect.property===key || r.effect.grant===key)
+}
+
+import type { Calendar, Definition } from '../../contracts/src'
+
+export function extend(t:Template,definitions:Definition[]) {
+  if (!definitions.length) return t
+  const model=structuredClone(t.model)
+  for (const d of definitions) {
+    if (d.kind==='entity') model.entityTypes[d.key]={label:d.label}
+    else model.predicates[d.key]={label:d.label,subject:[d.subject],
+      cardinality:d.kind==='relation' && d.many?'many':'one',
+      ...(d.kind==='relation'?{target:[d.target]}:{value:{type:d.kind}})}
+  }
+  return {...t,model}
+}
+
+export function viewTemplate(view:WorldView) {
+  return extend(templateFor(view.template),view.timeline?.definitions ?? [])
+}
+
+// Convert a label to the whole unit. A year alone cannot locate a day.
+export function calendarWindow(c:Calendar,label:number) {
+  const ordinal=(n:number)=>c.zero || n<0?n:n-1
+  const from=(ordinal(label)-ordinal(c.anchor))*c.span
+  const to=from+c.span
+  if(!Number.isSafeInteger(label) || (!c.zero && label===0) ||
+    !Number.isSafeInteger(from) || !Number.isSafeInteger(to)) throw Error('E_TIME_RANGE')
+  return {kind:'window' as const,from,to}
+}
+
+export function formatTick(c:Calendar,tick:number) {
+  const n=Math.floor(tick/c.span)+(c.zero || c.anchor<0?c.anchor:c.anchor-1)
+  const value=c.zero || n<0?n:n+1
+  const offset=tick-Math.floor(tick/c.span)*c.span
+  return (c.name?c.name+' ':'第 ')+value+' '+c.unit+(offset?' +'+offset:'')
 }

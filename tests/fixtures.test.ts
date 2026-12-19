@@ -1,4 +1,4 @@
-import { parseAgy, runProcess, agyArgs, agyStatusArgs, checkAccount } from '../packages/agent/src/agy'
+import { acpArgs, parseAgy, runProcess, agyArgs, agyStatusArgs, checkAccount } from '../packages/agent/src/agy'
 import { fileURLToPath } from 'node:url'
 import Ajv from 'ajv'
 import { expect, it, vi } from 'vitest'
@@ -50,4 +50,14 @@ it.each([
   [2,'Signed in as test@example.invalid (Google OAuth).','E_AGY_STATUS']
 ] as const)('rejects ambiguous and non-account login results (%s, %s)',(code,err,expected)=>{
   expect(()=>checkAccount({code,err,out:''})).toThrow(expected)
+})
+
+it('isolates ACP sessions and joins only the completed public answer',async()=>{
+  const result=await runProcess(process.execPath,[script,...acpArgs],AbortSignal.timeout(5000),'原文')
+  expect(JSON.parse(result.out)).toEqual({kind:'clarify',text:'请补充'})
+})
+it.each([['tool','E_PERMISSION'],['permission','E_PERMISSION'],['other','E_RESPONSE'],
+  ['quota','E_QUOTA'],['incomplete','E_RESPONSE'],['hang','E_CANCELLED']])('rejects ACP %s',async(mode,code)=>{
+  await expect(runProcess(process.execPath,[script,...acpArgs],AbortSignal.timeout(mode==='hang'?250:5000),mode))
+    .rejects.toThrow(code)
 })

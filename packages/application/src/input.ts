@@ -2,7 +2,7 @@ import Ajv from 'ajv'
 import schema from '../../../docs/agent/response.schema.json'
 import type { AuthorDraft } from '../../contracts/src'
 import { inputs, templateFor } from '../../templates/src'
-import type { Action, Seed, Branch, Change } from '../../contracts/src'
+import type { When, Definition, Action, Seed, Branch, Change } from '../../contracts/src'
 
 export function check(condition: unknown, code = 'E_INPUT'): asserts condition {
   if (!condition) throw new Error(code)
@@ -20,8 +20,9 @@ export function id(value: unknown): string {
 }
 
 export function branch(value: unknown): Branch {
-  check(value === 'canon' || value === 'trial')
-  return value
+  if (value === 'canon' || value === 'trial') return value
+  check(typeof value==='string' && value.startsWith('trial-'))
+  return `trial-${id(value.slice(6))}`
 }
 
 function label(value: unknown) {
@@ -41,7 +42,7 @@ function dictionary(input: unknown) {
 
 export function seed(input: unknown): Seed {
   const obj = dictionary(input)
-  const v = fields(obj, obj.fields === undefined ? ['template','name'] : ['template','name','fields'])
+  const v = fields(obj,['template','name',...(obj.fields===undefined?[]:['fields']),...(obj.origin===undefined?[]:['origin'])])
   const template = templateFor(v.template)
   const defaults = inputs(template)
   const custom = v.fields === undefined ? {} : dictionary(v.fields)
@@ -50,7 +51,13 @@ export function seed(input: unknown): Seed {
     const val = Object.hasOwn(custom,f.key) ? custom[f.key] : f.value
     return [f.key, typeof f.value === 'number' ? integer(val) : label(val)]
   })
-  return { template:template.key, name:label(v.name), fields:Object.fromEntries(values) }
+  const seed:Seed={ template:template.key, name:label(v.name), fields:Object.fromEntries(values) }
+  if(v.origin!==undefined){
+    const origin=fields(v.origin,['unit','year'])
+    check(template.key==='empty-world' && ['年','日','步'].includes(String(origin.unit)))
+    seed.origin={unit:label(origin.unit),year:tick(origin.year)}
+  }
+  return seed
 }
 
 // v0.0.2 stored the market profile directly, without a template key.
@@ -88,8 +95,78 @@ function edge(input:unknown) {
   return {from:label(e.from),key:label(e.key),to:label(e.to)}
 }
 
-function action(input: unknown): Action {
+export function tick(n:unknown) {
+  check(typeof n==='number' && Number.isSafeInteger(n),'E_TIME_RANGE')
+  return n
+}
+
+function when(input:unknown):When {
+  const v=dictionary(input)
+  const {kind}=v
+  if(kind==='exact') {fields(v,['kind','tick']);return {kind,tick:tick(v.tick)}}
+  if(kind==='unknown') {fields(v,['kind']);return {kind}}
+  if(kind==='window') {
+    fields(v,['kind','from','to'])
+    const from=tick(v.from),to=tick(v.to)
+    check(from<to,'E_TIME_RANGE')
+    return {kind,from,to}
+  }
+  fields(v,['kind','ref','delta'])
+  check(kind==='offset'||kind==='before'||kind==='after')
+  check(kind==='offset'||v.delta===0)
+  return {kind,ref:id(v.ref),delta:tick(v.delta)}
+}
+const validDefinitions=new Ajv({strictTypes:false,ownProperties:true}).compile<Definition[]>({
+  ...schema,$ref:'#/definitions/definitionsList'
+})
+function definitions(input:unknown) {
+  check(validDefinitions(input),'E_TYPE')
+  for(const d of input){
+    label(d.label)
+    check(!['self','it','prototype'].includes(d.key) && !(d.key in Object.prototype),'E_TYPE')
+  }
+  return structuredClone(input)
+}
+function action(input: unknown, nested=false): Action {
   const v = dictionary(input)
+  if (!nested) switch(v.kind){
+    case 'note': {
+      fields(v,['kind','title','text','when','end'])
+      check(typeof v.text==='string' && v.text.length<=8192)
+      return {kind:v.kind,title:label(v.title),text:v.text,when:when(v.when),end:v.end===null?null:tick(v.end)}
+    }
+    case 'move':
+      fields(v,['kind','ref','when'])
+      return {kind:v.kind,ref:id(v.ref),when:when(v.when)}
+    case 'advance':
+      fields(v,['kind','tick'])
+      return {kind:v.kind,tick:tick(v.tick)}
+    case 'calendar': {
+      fields(v,['kind','calendar'])
+      const c=fields(v.calendar,['name','unit','anchor','span','zero'])
+      check(typeof c.zero==='boolean' && (c.zero || c.anchor!==0) && integer(c.span)>0)
+      return {kind:v.kind,calendar:{name:label(c.name),unit:label(c.unit),anchor:tick(c.anchor),span:integer(c.span),zero:c.zero}}
+    }
+    case 'fork':
+      fields(v,['kind','name','tick','source'])
+      return {kind:v.kind,name:label(v.name),tick:tick(v.tick),source:id(v.source)}
+    case 'date': {
+      fields(v,['kind','tick','edit',...(Object.hasOwn(v,'until')?['until']:[])])
+      const edit=action(v.edit,true)
+      check(edit.kind==='author'||edit.kind==='remove'||edit.kind==='relation'||edit.kind==='add'||edit.kind==='link'||edit.kind==='act')
+      if(v.until!==undefined){
+        const until=fields(v.until,['ref','index'])
+        const index=integer(until.index)
+        check((edit.kind==='add' && index===0) ||
+          (edit.kind==='author' && edit.draft.edits[index]?.command.op==='create'),'E_REF')
+        return {kind:v.kind,tick:tick(v.tick),edit,until:{ref:id(until.ref),index}}
+      }
+      return {kind:v.kind,tick:tick(v.tick),edit}
+    }
+    case 'define':
+      fields(v,['kind','definitions'])
+      return {kind:v.kind,definitions:definitions(v.definitions)}
+  }
   switch (v.kind) {
     case 'manuscript':
       fields(v,['kind','text'])
@@ -106,6 +183,7 @@ function action(input: unknown): Action {
       const text = v.text
       check(typeof text === 'string' && text.trim() && text.length <= 8192,'E_EVIDENCE')
       check(validDraft(v.draft),'E_DRAFT')
+      if (v.draft.definitions) definitions(v.draft.definitions)
       for (const edit of v.draft.edits) {
         if (edit.command.op === 'create') label(edit.command.name)
         for (const e of edit.evidence) {

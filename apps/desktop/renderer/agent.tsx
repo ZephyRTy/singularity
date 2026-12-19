@@ -59,7 +59,7 @@ function message(error:unknown){
 }
 function Provider({connection:c}:{connection:Exclude<Connection,{kind:'offline'}>}) {
   if (c.kind==='api') return <div>API · {c.model} · 按服务商计费<div>{c.base}</div></div>
-  if (c.kind==='agy') return <div>Antigravity · agy {c.version} · Google 账号登录<div>{c.path}</div></div>
+  if (c.kind==='agy') return <div>Antigravity · agy {c.version} · {c.transport==='acp'?'ACP':'Headless'} · Google 账号登录<div>{c.path}</div></div>
   return <div>Using ChatGPT plan · {c.account} <button className="usage-link" type="button" onClick={()=>void api.usage()}>Manage usage ↗</button></div>
 }
 
@@ -106,7 +106,7 @@ export function Connections() {
           form.querySelector<HTMLInputElement>('[name=key]')!.value=''
           void configure({kind,base:String(data.get('base')).trim(),model:String(data.get('model')).trim(),key,remember:data.has('remember')})
         } else if (kind==='chatgpt') void configure({kind})
-        else void configure({kind:'agy',personalPlanConfirmed:data.has('confirmed')})
+        else void configure({kind:'agy',personalPlanConfirmed:data.has('confirmed'),transport:data.get('transport')==='acp'?'acp':'headless'})
       }}>
         {kind==='api' ? <>
           <label>Responses API 基址<input className="ob-input" name="base" type="url" defaultValue="https://api.openai.com/v1" required
@@ -119,6 +119,10 @@ export function Connections() {
           <div className="text-muted-ob">请核对基址。整理时将向该地址发送密钥和所选资料，按服务商计费。</div>
         </> : kind==='chatgpt' ? <div>将在系统浏览器授权并加密保存。整理会使用 ChatGPT 套餐额度，可能消耗额外点数。</div> :
           <>
+            <label>委托方式<select className="ob-input" name="transport">
+              <option value="acp">ACP · 独立会话</option>
+              <option value="headless">Headless · 单次委托</option>
+            </select></label>
             <div className="text-muted-ob">仅使用 agy 登录的 Google 账号。此连接忽略 Gemini API Key，保留终端原有配置。</div>
             <label className="model-check"><input type="checkbox" required name="confirmed" checked={confirmed}
               onChange={e=>setConfirmed(e.target.checked)}/>我已核对 Google 账号和个人套餐。委托会消耗账号额度，资料可能留在 CLI 会话历史中。</label>
@@ -146,6 +150,7 @@ export function useConversation(view:WorldView,initialText='') {
   const [text,setText]=useState(initialText)
   const [intent,setIntent]=useState<ComposeIntent>('auto')
   const [turns,setTurns]=useState<Turn[]>([])
+  const [topic,setTopic]=useState<{id:string,connection:string,model:string,clarifying:boolean}>()
   const [directoryFor,setDirectoryFor]=useState<string>()
   const [selected,select]=useState('')
   const connection=useConnection()
@@ -157,8 +162,15 @@ export function useConversation(view:WorldView,initialText='') {
   const textarea=useRef<HTMLTextAreaElement>(null)
   const model=connection.kind==='api'?connection.model:connection.kind==='chatgpt'?
     (connection.models.find(m=>m.id===selected) ?? connection.models[0])!.id:''
+  const context=connection.kind!=='offline' && intent==='auto' && topic?.connection===connection.id &&
+    topic.model===model?topic:undefined
+  function newTopic() {
+    setTopic(undefined)
+    textarea.current?.focus()
+  }
   function reset(keepInput:boolean) {
     setTurns([])
+    setTopic(undefined)
     setInclude(false)
     if (!keepInput || !text) {
       setText('')
@@ -173,11 +185,14 @@ export function useConversation(view:WorldView,initialText='') {
       textarea.current?.setSelectionRange(source.length,source.length)
     })
   }
-  async function send() {
-    if (sending.current || connection.kind==='offline' || !text.trim()) return
+  async function send(textOverride?:string) {
+    const source=textOverride??text
+    const task=textOverride?'extract':intent
+    if (sending.current || connection.kind==='offline' || !source.trim()) return
     sending.current=true
+    const thread=(!textOverride&&context?.id)||crypto.randomUUID()
     const provider=connection.kind==='agy'?'agy':(connection.kind==='api'?'API':'ChatGPT')+' · '+model
-    const turn:Turn={text,intent,provider,started:Date.now(),phase:'waiting'}
+    const turn:Turn={text:source,intent:task,provider,started:Date.now(),phase:'waiting'}
     setTurns(list=>[...list,turn])
     setText('')
     setIntent('auto')
@@ -188,12 +203,13 @@ export function useConversation(view:WorldView,initialText='') {
     }
     try {
       const reply=await api.compose({world:view.world,branch:view.branch,rev:view.rev,connection:connection.id,
-        model,text,includeEntities:include,intent})
+        model,text:source,includeEntities:include,intent:task,thread,at:view.tick})
+      setTopic(task==='auto'?{id:thread,connection:connection.id,model,clarifying:reply.kind==='clarify'}:undefined)
       finish({...turn,phase:'done',reply})
     } catch(e) {finish({...turn,phase:'failed',error:message(e)})}
     finally {sending.current=false}
   }
-  return {text,setText,intent,setIntent,turns,include,setInclude,connection,model,select,textarea,
+  return {text,setText,intent,setIntent,turns,include,setInclude,connection,model,select,textarea,context,newTopic,
     pending:turns.at(-1)?.phase==='waiting',send,fill,reset}
 }
 
@@ -217,8 +233,9 @@ function Waiting({started}:{started:number}) {
   </div>
 }
 
-export function Conversation({view,chat,ready,write,canEdit,openForm}:{
+export function Conversation({view,chat,ready,write,canEdit,openForm,record}:{
   view:WorldView,chat:ConversationState,ready:(draft:AuthorAction)=>void,write:(text:string)=>void,canEdit:boolean
+  record:(note:Extract<ComposeResult,{kind:"chronicle"}>)=>void
   openForm:(form:FormSuggestion)=>void
 }) {
   const response=useRef<HTMLDivElement>(null)
@@ -253,7 +270,11 @@ export function Conversation({view,chat,ready,write,canEdit,openForm}:{
           </>}
           {recover && <button type="button" className="btn-ms btn-ms-ghost"
             disabled={chat.pending || !!chat.text} title={chat.text?'请先处理输入框中的内容':'填入原文，可修改后再发送'}
-            onClick={()=>chat.fill(turn.text,turn.intent)}>{reply?'补充原文':'填回原文'}</button>}
+            onClick={()=>{if (reply) chat.newTopic();chat.fill(turn.text,turn.intent)}}>{reply?'重写原文':'填回原文'}</button>}
+          {reply?.kind==='chronicle' && <>
+            <p>{reply.title}</p><button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
+              onClick={()=>record(reply)}>核对纪事</button>
+          </>}
           {reply?.kind==='form' && <>
             <p className="turn-narrative">请核对「{reply.label}」的对象和参数，预览后再决定是否落墨。</p>
             <button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
@@ -263,6 +284,8 @@ export function Conversation({view,chat,ready,write,canEdit,openForm}:{
             <p className="turn-narrative">{reply.text}</p>
             <button type="button" className="btn-ms btn-ms-primary" disabled={chat.pending}
               onClick={()=>write(reply.text)}>编辑手稿</button>
+            <button type="button" className="btn-ms btn-ms-ghost" disabled={chat.pending||!!chat.text||!canEdit||chat.connection.kind==='offline'}
+              title="发送此手稿和模板结构，提取待审图谱，可能计费" onClick={()=>void chat.send(reply.text)}>发送并提取图谱</button>
           </>}
           {reply?.kind==='author' && <>
             <p className="turn-narrative">已整理 {reply.draft.edits.length} 条设定，尚未落墨。</p>
@@ -284,7 +307,7 @@ export function Composer({view,chat,openForm}:{view:WorldView,chat:ConversationS
       aria-label="取消从手稿提取">从手稿提取 ×</button>}
     <textarea ref={chat.textarea} className="composer-textarea" rows={3} value={chat.text}
       aria-label="输入世界设定" maxLength={8192}
-      placeholder={busy?'可以先写下一条，收到回复后再发送。':'写下设定，或告诉我你想创作、修改或试演什么…'}
+      placeholder={busy?'可以先写下一条，收到回复后再发送。':chat.context?.clarifying?'直接回答上面的问题，无需重复原文。':'写下设定，或告诉我你想创作、修改或试演什么…'}
       onChange={e=>{chat.setText(e.target.value);if (!e.target.value) setIntent('auto')}}/>
     <div className="ai-send">
       <button type="button" className="tools-toggle" popoverTarget="composer-tools" disabled={busy}>
@@ -292,13 +315,16 @@ export function Composer({view,chat,openForm}:{view:WorldView,chat:ConversationS
           <path d="M8 2.5v11M2.5 8h11"/>
         </svg>工具
       </button>
+      {chat.context && !busy && <button type="button" className="source-tag" onClick={chat.newTopic}
+        aria-label="开始新话题" title="发送时附带最近最多 6 轮对话。点击开始新话题，保留上方记录和输入。">
+        {chat.context.clarifying?'接着回答':'带上文'} ×</button>}
       {include && <button type="button" className="source-tag" disabled={busy} onClick={()=>setInclude(false)}
         aria-label="移除实体目录">实体目录 ×</button>}
       {offline ?
         <button type="button" className="btn-ms btn-ms-primary" data-compose
           onClick={()=>document.querySelector<HTMLDialogElement>('#dialog-settings')?.showModal()}>连接 AI</button> :
         <button type="button" className="btn-ms btn-ms-primary" data-compose disabled={busy || !chat.text.trim()}
-          title={'发送本条和模板结构'+(include?'及实体目录':'')+'，取消仍可能计费'}
+          title={'发送本条和模板结构'+(chat.context?'、近期对话':'')+(include?'及实体目录':'')+'，取消仍可能计费'}
           onClick={()=>void chat.send()}>发送</button>}
     </div>
     <div id="composer-tools" popover="auto" className="composer-tools ms-scope" ref={tools}>
@@ -308,11 +334,11 @@ export function Composer({view,chat,openForm}:{view:WorldView,chat:ConversationS
           onClick={()=>{tools.current?.hidePopover();openForm(item.key)}}>{item.label}</button>)}
       </div>
       {!offline && <div className="send-options">
-        {c.kind==='chatgpt' && <label>模型<select value={model} disabled={busy} onChange={e=>select(e.target.value)}>
+        {c.kind==='chatgpt' && <label>模型<select value={model} disabled={busy} onChange={e=>{chat.newTopic();select(e.target.value)}}>
           {c.models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
         {!!view.nodes.length && <label className="model-check"><input type="checkbox" checked={include} disabled={busy}
           onChange={e=>setInclude(e.target.checked)}/>本次附带实体目录（{view.nodes.length} 项）</label>}
-        <div className="model-note">默认只发送本条和模板结构。目录包含名称、类型与 ID。取消请求仍可能计费。</div>
+        <div className="model-note">发送本条和模板结构。延续话题时附带最近最多 6 轮对话。目录包含名称、类型与 ID，仅附带一次。取消请求仍可能计费。</div>
       </div>}
     </div>
   </div>

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { expect, it, afterEach, vi } from 'vitest'
-import { buildPrompt, parseReply } from './compose'
+import { buildPrompt, parseReply, remember, type Exchange } from './compose'
 import { endpoint, finalText, readBody, responses } from './responses'
 import { authorize, catalog, renew, type Session } from './chatgpt'
 import type { WorldView } from '../../contracts/src'
@@ -27,6 +27,40 @@ it('sends only the source, allowed schema and explicitly requested names',()=>{
   expect(JSON.parse(prompt.input).entities[0]).toEqual({id:'lin',name:'林',type:'person'})
   expect(prompt.input).not.toMatch(/secret|34567/)
   expect(()=>buildPrompt(view,'A'.repeat(8193),true)).toThrow('E_INPUT')
+})
+
+it('keeps consecutive author clarifications as evidence and excludes model prose and private bindings',()=>{
+  const answer=remember([],'构思行会',{kind:'answer',text:'海神会',recordIds:[]})
+  const clarify=remember(answer,'林属于行会',{kind:'clarify',question:'哪个行会？',candidates:['guild']})
+  const next=remember(clarify,'钟表行会',{kind:'clarify',question:'哪位成员？',candidates:['lin']})
+  const prompt=buildPrompt(view,'林',false,'auto',next)
+  expect(prompt.source).toBe('林属于行会\n钟表行会\n林')
+  expect(JSON.parse(prompt.input).history).toEqual(next)
+  expect(prompt.input).not.toContain('candidates')
+  expect(()=>parseReply(reply(link,'海神会'),view,prompt.source,true)).toThrow('E_EVIDENCE')
+  expect(()=>parseReply(reply(link,'哪个行会？'),view,prompt.source,true)).toThrow('E_EVIDENCE')
+  expect(parseReply(reply(link,'钟表行会'),view,prompt.source,true)).toMatchObject({kind:'author',text:prompt.source})
+  const form=remember(next,'支付 7 日',{kind:'form',key:'payTime',label:'支付时间',args:{from:'private-id'}})
+  const after=buildPrompt(view,'继续',false,'auto',form)
+  expect(after.source).toBe('继续')
+  expect(after.input).not.toContain('private-id')
+  expect(JSON.parse(after.input).entities).toEqual([])
+  const extract=buildPrompt(view,'单独整理',false,'extract',next)
+  expect(extract.source).toBe('单独整理')
+  expect(JSON.parse(extract.input)).not.toHaveProperty('history')
+})
+
+it('bounds history by whole turns and leaves room for the current source',()=>{
+  let history:Exchange[]=[]
+  for (let i=0;i<10;i++) history=remember(history,String(i),{kind:'answer',text:'一座岛',recordIds:[]})
+  expect(history.map(t=>t.user)).toEqual(['4','5','6','7','8','9'])
+  const long='文'.repeat(8192)
+  const full=remember(history,long,{kind:'clarify',question:long,candidates:[]})
+  expect(full).toHaveLength(1)
+  const prompt=buildPrompt(view,long,false,'auto',full)
+  expect(JSON.parse(prompt.input)).not.toHaveProperty('history')
+  expect(prompt.source).toBe(long)
+  expect(Buffer.byteLength(prompt.input)).toBeLessThanOrEqual(65536)
 })
 
 it('supports original prose outside the time-market schema without treating it as evidence',()=>{

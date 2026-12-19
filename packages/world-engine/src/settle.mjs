@@ -46,10 +46,17 @@ export function project(model, rows) {
 export function settle(model, rows, command, tick, rootId) {
   const {events,writes} = preview(model,snapshot(rows),command)
   const eventId = id => id === 1 ? rootId : rootId + ':' + id
+  const prior=snapshot(rows).values
+  const trace=writes.map(write=>{
+    const subject=prior[write.subject]??={}
+    const before=subject[write.predicate]??null
+    subject[write.predicate]=write.value
+    return {...write,before}
+  })
   const changes = events.map(e => ({
     record_id:eventId(e.id), kind:'event', type_key:e.type, valid_from:tick,
     payload:JSON.stringify({ seq:e.id, args:e.args, cause:e.cause && eventId(e.cause), rule:e.rule ?? null,
-      writes:writes.filter(w => w.event === e.id) })
+      writes:trace.filter(w => w.event === e.id) })
   }))
   // A chain may touch the same property more than once in one tick. Keep the
   // complete ordered event log and persist just the final interval per slot.
@@ -60,8 +67,10 @@ export function settle(model, rows, command, tick, rootId) {
     const old = rows.find(r => r.kind === 'fact' && r.subject_id === subject &&
       r.type_key === predicate && r.holder_id == null)
     if (old) {
-      if (old.valid_from >= tick) throw Error('E_SNAPSHOT')
-      changes.push({ ...old, valid_to:tick })
+      if (old.valid_from > tick) throw Error('E_SNAPSHOT')
+      changes.push(old.valid_from===tick
+        ? {kind:'tombstone',record_id:old.record_id,valid_from:tick,type_key:old.type_key}
+        : {...old,valid_to:tick})
     }
     changes.push({
       kind:'fact', record_id:rootId + '-v' + ++index, valid_from:tick, valid_to:null,

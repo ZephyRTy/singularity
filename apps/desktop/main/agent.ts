@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgentAPI, Connect, Connection, ComposeRequest } from '@singularity/contracts'
-import { check, fields } from '../../../packages/application/src/input'
+import { check, fields, id } from '../../../packages/application/src/input'
 import type { Worlds } from '../../../packages/application/src/worlds'
-import { buildPrompt, parseReply } from '../../../packages/agent/src/compose'
+import { buildPrompt, parseReply, remember, type Exchange } from '../../../packages/agent/src/compose'
 import { endpoint, official, responses } from '../../../packages/agent/src/responses'
 import { catalog, renew, revoke, signIn, type Registration, type Session } from '../../../packages/agent/src/chatgpt'
 import { delegate, probe } from '../../../packages/agent/src/agy'
@@ -38,10 +38,12 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
   let current:Connection={kind:'offline'}
   let account:Account|undefined
   let running:AbortController|undefined
+  let conversation:{scope:string,history:Exchange[]}|undefined
   const cancel=()=>running?.abort()
-  win.webContents.on('did-start-navigation',e=>{if (e.isMainFrame && !e.isSameDocument) cancel()})
-  win.on('closed',cancel)
-  app.once('before-quit',cancel)
+  const reset=()=>{cancel();conversation=undefined}
+  win.webContents.on('did-start-navigation',e=>{if (e.isMainFrame && !e.isSameDocument) reset()})
+  win.on('closed',reset)
+  app.once('before-quit',reset)
 
   async function task<T>(work:(signal:AbortSignal)=>Promise<T>):Promise<T> {
     check(!running,'E_BUSY')
@@ -62,11 +64,13 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
     check(current.kind==='offline' && options && typeof options==='object','E_CONNECTION')
     const id=randomUUID()
     if (options.kind==='agy') {
-      fields(options,['kind','personalPlanConfirmed'])
+      fields(options,['kind','personalPlanConfirmed',...(Object.hasOwn(options,'transport')?['transport']:[])])
+      const transport=options.transport??'headless'
+      check(transport==='headless'||transport==='acp','E_CLI')
       check(options.personalPlanConfirmed===true,'E_PLAN')
-      const cli=await probe(signal)
+      const cli=await probe(signal,transport)
       signal.throwIfAborted()
-      return current={kind:'agy',id,...cli}
+      return current={kind:'agy',id,...cli,transport}
     }
     let chosen:Account
     if (options.kind==='api') {
@@ -126,17 +130,21 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
   }
 
   async function compose(input:ComposeRequest,signal:AbortSignal) {
-    fields(input,['world','branch','rev','connection','text','model','includeEntities','intent'])
+    fields(input,['world','branch','rev','connection','thread','text','model','includeEntities','intent',...(input?.at===undefined?[]:['at'])])
     const {world,branch,rev,connection,text,model,includeEntities,intent}=input
     const selected=current
     check(selected.kind!=='offline' && connection===selected.id,'E_CONNECTION')
     const view=worlds.read({world,branch,rev})
     check(view.heads[branch]===rev,'E_STALE')
-    const prompt=buildPrompt(view,text,includeEntities,intent)
+    const original=view.tick
+    if(input.at!==undefined && input.at!==original)Object.assign(view,worlds.readAt({world,branch,rev,at:input.at}))
+    const scope=JSON.stringify([connection,model,world,branch,rev,view.tick,id(input.thread)])
+    const history=conversation?.scope===scope?conversation.history:[]
+    const prompt=buildPrompt(view,text,includeEntities,intent,history)
     let raw:string
     if (selected.kind==='agy') {
       check(model==='','E_CONNECTION')
-      raw=await delegate(selected.path,selected.version,prompt,signal)
+      raw=await delegate(selected.path,selected.version,prompt,signal,selected.transport)
     } else if (selected.kind==='api') {
       check(account?.kind==='api' && model===account.model,'E_CONNECTION')
       raw=await responses(account.base,account.key,model,prompt,false,signal)
@@ -150,9 +158,10 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
       raw=await responses(official,session.access,model,prompt,true,signal)
     }
     signal.throwIfAborted()
-    const reply=parseReply(raw,view,text,includeEntities,intent)
+    const reply=parseReply(raw,view,prompt.source,includeEntities,intent)
     check(worlds.read({world,branch}).rev===rev,'E_STALE')
-    if (reply.kind==='author') worlds.validateDraft({world,branch,rev,action:reply})
+    if (reply.kind==='author') worlds.validateDraft({world,branch,rev,action:view.tick===original?reply:{kind:'date',tick:view.tick,edit:reply}})
+    conversation=intent==='auto'?{scope,history:remember(history,text,reply)}:undefined
     return reply
   }
   return {
@@ -164,6 +173,7 @@ export function createAgent(win:BrowserWindow,worlds:Worlds):AgentAPI {
     disconnect:()=>task(async()=>{
       const clear=current.kind==='offline' || current.kind==='chatgpt' || (current.kind==='api' && current.remembered)
       current={kind:'offline'}
+      conversation=undefined
       account=undefined
       if (!clear) return current
       const vault=await load()

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { draftEntityId } from '@singularity/contracts'
 import { Evidence } from './author'
 import type { Projection, Proposal, Revision, Scalar, WorldView } from '@singularity/contracts'
-import { templateFor, type Template } from '../../../packages/templates/src'
+import { formatTick, viewTemplate, type Template } from '../../../packages/templates/src'
 
 type Panel = { view:WorldView, preview?:Proposal, selected?:string }
 const nodeName = (p:Projection,id:string) => p.nodes.find(n=>n.id===id)?.name ?? id
@@ -12,7 +12,14 @@ export function displayValue(t:Template,key:string,value:Scalar|null) {
   return [value,t.model.predicates[key]?.value?.unit].filter(v=>v!==undefined).join(' ')
 }
 
-export function describe(t:Template,a:Revision['action']) {
+export function describe(t:Template,a:Revision['action']):string {
+  if(a.kind==='date')return '补史 · '+describe(t,a.edit)
+  if(a.kind==='fork')return '分叉 · '+a.name
+  if(a.kind==='calendar')return '纪年 · '+a.calendar.name
+  if(a.kind==='note')return '纪事 · '+a.title
+  if(a.kind==='advance')return '推进时间'
+  if(a.kind==='move')return '调整时间'
+  if(a.kind==='define')return '扩展世界模型'
   if (a.kind==='manuscript') return '文字手稿'
   if (a.kind==='relation') return a.replacement ? '修改关系' : '撤销关系'
   if (a.kind==='remove') return '删除实体'
@@ -24,7 +31,7 @@ export function describe(t:Template,a:Revision['action']) {
 }
 
 export function Changes({view,review}:{view:WorldView,review:Proposal}) {
-  const t = templateFor(view.template)
+  const t = viewTemplate(view)
   const diff:string[] = []
   for (const n of view.nodes) if (!review.next.nodes.some(next=>next.id===n.id)) {
     diff.push('删除实体 · '+n.name+(view.nodes.some(o=>o.id!==n.id && o.name===n.name)?' · '+n.id.slice(0,9):'')+'（含当前属性）')
@@ -63,18 +70,30 @@ export function Changes({view,review}:{view:WorldView,review:Proposal}) {
   </div>
 }
 
+const edgeKey=(from:string,k:string,to:string)=>JSON.stringify([from,k,to])
+
 export function EventLog({view,preview,selected,close}:Panel & {close:()=>void}) {
   const p = preview?.next ?? view
+  const edge=p.links.find(l=>edgeKey(l.from,l.key,l.to)===selected)
   const node = p.nodes.find(n => n.id === selected)
-  const t = templateFor(view.template)
+  const t = viewTemplate(view)
   const events = [...(preview?.events ?? []),...view.events.slice().sort((a,b)=>b.tick-a.tick)]
   const focusedEvent = events.find(e=>e.id===selected)
   return <aside className="provenance-drawer" id="provenance-drawer" aria-label="事实溯源与属性检查">
     <div className="drawer-header">
-      <strong className="drawer-title">{node?.name ?? (focusedEvent ? t.model.eventTypes[focusedEvent.type]!.label : '事件与因果 · '+events.length)}</strong>
+      <strong className="drawer-title">{edge?t.model.predicates[edge.key]!.label+' · 关系溯源':node?.name ?? (focusedEvent ? t.model.eventTypes[focusedEvent.type]!.label : '事件与因果 · '+events.length)}</strong>
       <button className="icon-btn-dark" onClick={close} aria-label="收起抽屉">✕</button>
     </div>
     <div className="drawer-body" key={node?.id}>
+      {edge && <>
+        <section className="drawer-section">
+          <strong>{nodeName(p,edge.from)} → {t.model.predicates[edge.key]!.label} → {nodeName(p,edge.to)}</strong>
+          {preview && <p>正在预览。下方仅列出已提交的依据。</p>}
+          {t.links.some(([from,key,to])=>edge.from===from && key===edge.key && to===edge.to) && view.tick>=0 &&
+            <p>起点档案 · {t.name}</p>}
+        </section>
+        <Evidence view={view} entity={edge.from} edge={edge}/>
+      </>}
       {node && <>
         <section className="drawer-section">
           <span className="text-muted-ob">{t.model.entityTypes[node.type]!.label} · {node.id}</span>
@@ -91,15 +110,17 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
         <Evidence view={view} entity={node.id}/>
         <strong>事件与因果 · {events.length}</strong>
       </>}
-      {!events.length && <p className="text-muted-ob">当前版本尚无行动事件。</p>}
-      {(focusedEvent?[focusedEvent]:events).map(e=>{
+      {!edge && !events.length && <p className="text-muted-ob">当前版本尚无行动事件。</p>}
+      {!edge && (focusedEvent?[focusedEvent]:events).map(e=>{
         const spec=t.model.eventTypes[e.type]!
         const pending = preview?.events.includes(e)
         const cause = events.find(parent=>parent.id===e.cause)
         const participants = Object.keys(spec.roles).map(k=>nodeName(view,String(e.args[k])))
         return <div className="local-log" key={e.id} data-event={e.type}>
-          <strong>{pending && <span className="local-delta">待审 · </span>}第 {e.tick} {t.defaultTickUnit} · {spec.label}</strong>
+          <strong>{pending && <span className="local-delta">待审 · </span>}{formatTick(view.timeline!.calendar,e.tick)} · {spec.label}</strong>
           <span>{participants.join(' → ')}　{e.args.amount} {spec.fields.amount?.unit}</span>
+          {e.writes?.map((w,i)=><span key={i}>{nodeName(p,w.subject)} · {t.model.predicates[w.predicate]?.label}　
+            {w.before===undefined?'':displayValue(t,w.predicate,w.before)+' → '}{displayValue(t,w.predicate,w.value)}</span>)}
           {cause && <span className="local-delta">↳ {t.model.eventTypes[cause.type]!.label} · {cause.id.slice(0,10)}</span>}
           {e.rule && <span>{t.model.rules?.[e.rule]?.label}</span>}
           <span className="mono text-muted-ob" title={e.id}>{e.type} · {e.id.slice(0,10)}{e.id.includes(':') ? e.id.slice(e.id.indexOf(':')) : ''}</span>
@@ -118,11 +139,12 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
 // Fixed two-column layout for the small M1 graphs. Keep sources on the left
 // and targets on the right, including unreferenced entities of the same type.
 export function orderedNodes(view:WorldView, p:Projection = view) {
-  const t = templateFor(view.template)
+  const t = viewTemplate(view)
   const ids = t.actors.map(a=>a.id)
   for (const r of view.history) {
-    if (r.action.kind==='add') ids.push('n-'+r.rev)
-    if (r.action.kind==='author') r.action.draft.edits.forEach(({command},i)=>{
+    const action=r.action.kind==='date'?r.action.edit:r.action
+    if (action.kind==='add') ids.push('n-'+r.rev)
+    if (action.kind==='author') action.draft.edits.forEach(({command},i)=>{
       if (command.op==='create') ids.push(draftEntityId(r.rev,i))
     })
   }
@@ -150,7 +172,7 @@ type GraphProps=Panel & {
 type Point={x:number,y:number}
 
 export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
-  const t=templateFor(view.template)
+  const t=viewTemplate(view)
   const p=preview?.next ?? view
   const [zoom,setZoom]=useState(100)
   const [source,setSource]=useState<string>()
@@ -196,8 +218,7 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
   const byId = new Map(placed.map(n=>[n.node.id,n]))
   const transferFrom=transfer && byId.get(String(transfer.args.from))
   const transferTo=transfer && byId.get(String(transfer.args.to))
-  const pencil=!!preview || view.branch==='trial'
-  const edgeKey = (from:string,k:string,to:string) => JSON.stringify([from,k,to])
+  const pencil=!!preview || view.branch!=='canon'
   const existing = new Set(view.links.map(l=>edgeKey(l.from,l.key,l.to)))
   const links = new Set(p.links.map(l=>edgeKey(l.from,l.key,l.to)))
   return <div className="graph-viewport local-graph" onKeyDown={e=>{
@@ -227,7 +248,7 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
       </div>
     </div>
     {hint ? <div role="status" className="canvas-warning">{hint}</div> :
-      !drawer && placed.length>0 && <div className="canvas-hint">{source===undefined?'点击节点查看属性与溯源':'再次点击连线可取消'}</div>}
+      !drawer && placed.length>0 && <div className="canvas-hint">{source===undefined?'点击节点或关系查看依据':'再次点击连线可取消'}</div>}
     <svg className="astrolabe-bg" viewBox="0 0 600 600" aria-hidden="true">
       <g fill="none" stroke="var(--ob-astrolabe-stroke)" strokeWidth=".9">
         <circle cx="300" cy="300" r="125"/><circle cx="300" cy="300" r="210" strokeDasharray="4 6"/>
@@ -268,7 +289,10 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
             const control=stacked ? left?Math.max(x1,x2)+64:Math.min(x1,x2)-64 : (x1+x2)/2
             const y=(a.y+b.y)/2
             const pending = !existing.has(edgeKey(l.from,l.key,l.to)) || (reverse && !existing.has(edgeKey(l.to,l.key,l.from)))
-            return <g key={i} aria-label={a.node.name+(reverse?' ↔ ':' → ')+b.node.name}>
+            const open=()=>inspect(edgeKey(l.from,l.key,l.to))
+            return <g key={i} role="button" tabIndex={0} style={{pointerEvents:'visiblePainted',cursor:'pointer'}} onClick={open}
+              onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}}}
+              aria-label={a.node.name+(reverse?' ↔ ':' → ')+b.node.name}>
               <path d={`M${x1},${a.y} C${control},${a.y} ${control},${b.y} ${x2},${b.y}`} fill="none"
                 stroke={pending?'var(--trial-dark)':'var(--ob-edge-canon)'} strokeDasharray={pending?'5 4':undefined}
                 strokeWidth="1.4" markerStart={reverse?"url(#arrow)":undefined} markerEnd={pending?'url(#pencil)':'url(#arrow)'}/>
@@ -282,7 +306,7 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
         {transfer && <button type="button" className={'graph-node transfer-node'+(pencil?' is-event':'')}
           style={{top:height-80,left:'32%'}} onClick={()=>inspect(transfer.id)}>
           <span className="node-top"><strong className="node-name">{t.model.eventTypes[transfer.type]!.label}</strong>
-            <span className="node-type">{preview?'待定稿':view.branch==='trial'?'试演事件':'事件'}</span></span>
+            <span className="node-type">{preview?'待定稿':view.branch!=='canon'?'试演事件':'事件'}</span></span>
           <span className="node-metrics"><span className="node-metric-row"><span className="node-metric-key">转移数额</span>
             <b className="node-metric-val">{transfer.args.amount} {t.model.eventTypes[transfer.type]!.fields.amount?.unit}</b>
           </span></span>

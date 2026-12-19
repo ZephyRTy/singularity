@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { WorldView, Projection, Branch, Proposal } from '@singularity/contracts'
-import { templateFor } from '../../../packages/templates/src'
+import type { WorldView, Projection, Branch, Proposal, Action } from '@singularity/contracts'
+import { viewTemplate } from '../../../packages/templates/src'
 import { describe, displayValue, orderedNodes } from './projection'
 
 const tabs = [
@@ -32,37 +32,39 @@ export function ViewTabs({active,choose}:{active:ViewKey,choose:(key:ViewKey)=>v
   </nav>
 }
 
-const branchLabel={canon:'正史',trial:'试演'}
+import {branchTitle,dateLabel,Entries} from './timeline'
 export function Ruler({view,locked,go}:{view:WorldView,locked:boolean,go:(branch:Branch,rev?:string)=>void}) {
   const [expanded,expand]=useState(false)
-  const t=templateFor(view.template)
-  const time=(tick:number)=>'第 '+tick+' '+t.defaultTickUnit
-  const branches=['canon','trial'] as const
+  const t=viewTemplate(view)
+  const time=(tick:number)=>dateLabel(view,tick)
+  const branches:Branch[]=['canon','trial',...Object.keys(view.heads).filter(b=>b.startsWith('trial-')) as Branch[]]
   const head=(branch:Branch)=>view.history.findIndex(r=>r.rev===view.heads[branch])
   return <div className={'bottom-timeline'+(expanded?'':' collapsed')} aria-label="双轨因果时间轴">
     <div className="timeline-ruler">
       <div className="ruler-track" role="tablist" aria-label="切换分支" onKeyDown={event=>{
-        if (locked || !view.heads.trial || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
+        if (locked || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
         event.preventDefault()
-        const trial=event.key==='End' || (event.key!=='Home' && view.branch==='canon')
-        event.currentTarget.querySelectorAll('button')[trial?1:0]!.focus()
-        go(trial?'trial':'canon')
+        const options=branches.filter(b=>view.heads[b])
+        const n=options.length
+        const index=event.key==='Home'?0:event.key==='End'?n-1:(options.indexOf(view.branch)+(event.key==='ArrowLeft'?n-1:1))%n
+        event.currentTarget.querySelectorAll('button')[index]!.focus()
+        go(options[index]!)
       }}>
         {branches.map(b=>{
           const i=head(b)
           const r=view.history[i]
           if (!r) return null
           return <button key={b} role="tab" className={'ruler-node-btn'+(view.rev===r.rev?' active':'')}
-            aria-label={branchLabel[b]+' r'+i} aria-selected={view.branch===b} tabIndex={view.branch===b?0:-1}
+            aria-label={branchTitle(view,b)+' r'+i} aria-selected={view.branch===b} tabIndex={view.branch===b?0:-1}
             disabled={locked} onClick={()=>go(b)}><span className={'status-dot '+(b==='canon'?'muted':'trial')}/>
-            {branchLabel[b]} r{i} · {time(r.tick)}</button>
+            {branchTitle(view,b)} r{i} · {time(r.tick)}</button>
         })}
       </div>
       <button className="btn-ob btn-ob-ghost ruler-toggle" aria-expanded={expanded} aria-label={expanded?'收起时间轴':'展开时间轴'}
         onClick={()=>expand(!expanded)}>{expanded?'收起轨道 ▾':'展开轨道 ▴'}</button>
     </div>
-    {expanded && branches.map(b=><div key={b} className={'local-track '+b}>
-      <span>{branchLabel[b]}</span>
+    {expanded && branches.map(b=><div key={b} className={'local-track '+(b==='canon'?'canon':'trial')}>
+      <span title={branchTitle(view,b)}>{branchTitle(view,b)}</span>
       <div className="local-revisions">
         {!view.heads[b] && <span className="text-muted-ob">首次确认试演后创建</span>}
         {view.history.map((r,i)=>r.branch===b && <button key={r.rev}
@@ -89,7 +91,7 @@ export function lineage(view:WorldView) {
 }
 
 function facts(view:WorldView,p:Projection,id:string,baseline?:Projection) {
-  const t=templateFor(view.template)
+  const t=viewTemplate(view)
   const n=p.nodes.find(n=>n.id===id)
   if (!n) return null
   const previous=baseline?.nodes.find(o=>o.id===id)
@@ -102,40 +104,77 @@ function facts(view:WorldView,p:Projection,id:string,baseline?:Projection) {
   </>
 }
 
-function Compare({view}:{view:WorldView}) {
+type Adopt=(action:Action,source:string)=>void
+function Compare({view,adopt}:{view:WorldView,adopt?:Adopt}) {
   const [pair,setPair]=useState<[WorldView,WorldView]>()
   const [failed,fail]=useState(false)
   const {world,heads}=view
+  const lines=Object.keys(heads).filter(b=>b!=='canon') as Branch[]
+  const [line,select]=useState(view.branch==='canon'?lines[0]:view.branch)
+  const [aligned,align]=useState(false)
   useEffect(()=>{
-    if (!heads.trial) return
+    if (!line) return
     let live=true
     Promise.all([
       window.singularity.worlds.read({world,branch:'canon',rev:heads.canon}),
-      window.singularity.worlds.read({world,branch:'trial',rev:heads.trial})
+      window.singularity.worlds.read({world,branch:line,rev:heads[line]})
     ])
-      .then(data=>{if(live) setPair(data)},()=>{if(live) fail(true)})
+      .then(async data=>{
+        if(aligned) {
+          const at=Math.min(view.tick,data[0].tick,data[1].tick)
+          const [canon,trial]=await Promise.all(data.map(async p=>({...p,...await window.singularity.worlds.readAt({world,branch:p.branch,rev:p.rev,at})})))
+          if(live)setPair([canon!,trial!])
+          return
+        }
+        if(live)setPair(data)
+      }).catch(()=>{if(live)fail(true)})
     return ()=>{live=false}
-  },[world,heads])
-  if (!heads.trial) return <p>在左侧选择「新建试演分支」，确认一次变更后即可对照。</p>
+  },[world,heads,line,aligned,view.tick])
+  if (!line) return <p>在左侧选择「新建试演分支」，确认一次变更后即可对照。</p>
   if (!pair) return <p role="status">{failed?'读取分支失败，请重新打开世界。':'正在读取分支…'}</p>
   const [canon,trial]=pair
+  const candidates=lineage(trial).filter(r=>r.branch===line && r.action.kind!=='fork' && r.action.kind!=='create' &&
+    r.action.kind!=='move' && r.action.kind!=='advance' && r.action.kind!=='calendar' && r.action.kind!=='revise')
   const ancestor=lineage(trial).find(r=>r.branch==='canon')
   const ids=new Set(pair.flatMap(p=>p.nodes.map(n=>n.id)))
-  const t=templateFor(view.template)
+  const root=lineage(trial).at(-1)
   return <>
-    <p className="subview-desc">共同祖先 r{ancestor?.index} · 对照两条分支的最新提交，不含待定稿。</p>
-    <table className="ob-table"><thead><tr>{pair.map(p=><th key={p.branch}>{branchLabel[p.branch]} r{lineage(p)[0]!.index} · 第 {p.tick} {t.defaultTickUnit}</th>)}</tr></thead>
+    <p className="subview-desc">{root?.action.kind==='fork'?'分叉于 '+dateLabel(trial,root.tick):'共同祖先 r'+ancestor?.index} · 不含待定稿。</p>
+    <select aria-label="对照试演" value={line} onChange={e=>{setPair(undefined);select(e.target.value as Branch)}}>
+      {lines.map(b=><option value={b} key={b}>{branchTitle(view,b)}</option>)}
+    </select>
+    <label><input type="checkbox" checked={aligned} onChange={e=>align(e.target.checked)}/>对齐世界时刻</label>
+    {!!candidates.length && (adopt && !aligned ? <details>
+      <summary>选一项在正史重新预览</summary>
+      <p>按原时刻重算。需要先在正史补齐依赖，确认前不会写入。</p>
+      {candidates.map(r=>{
+        const entry=trial.timeline!.entries.find(e=>e.id===r.rev)
+        const when=entry?.tick??r.tick
+        const action=r.action
+        if(action.kind==='create')return null
+        const source=branchTitle(view,line)+' r'+r.index+' · '+dateLabel(trial,when)+' · '+describe(viewTemplate(trial),action)
+        return <button key={r.rev} className="btn-ob btn-ob-ghost"
+          disabled={when>canon.tick && action.kind!=='note'} onClick={()=>{
+            if(action.kind==='note')adopt({...action,when:entry?.when??action.when},source)
+            else if(action.kind==='date')adopt({...action,tick:when},source)
+            else if(action.kind==='act'||action.kind==='author'||action.kind==='remove'||action.kind==='relation'||action.kind==='add'||action.kind==='link')
+              adopt({kind:'date',tick:when,edit:action},source)
+            else adopt(action,source)
+          }}>预览采纳 · {source}</button>
+      })}
+    </details>:<p>回到正史末端并关闭对齐后，可逐条预览采纳。</p>)}
+    <table className="ob-table"><thead><tr>{pair.map(p=><th key={p.branch}>{branchTitle(p,p.branch)} r{lineage(p)[0]!.index} · {dateLabel(p,p.tick)}</th>)}</tr></thead>
       <tbody>{[...ids].map(id=><tr key={id}>{[canon,trial].map(p=>{
         const n=p.nodes.find(n=>n.id===id)
-        return <td key={p.branch}>{n ? <><strong>{n.name}</strong>{facts(view,p,id,p===trial?canon:undefined)}</> : '无此实体'}</td>
+        return <td key={p.branch}>{n ? <><strong>{n.name}</strong>{facts(p,p,id,p===trial?canon:undefined)}</> : '无此实体'}</td>
       })}</tr>)}</tbody>
     </table>
   </>
 }
 
-type Props={active:Exclude<ViewKey,'graph'>,view:WorldView,preview?:Proposal,inspect:(id:string)=>void}
-export function Subview({active,view,preview,inspect}:Props) {
-  const t=templateFor(view.template)
+type Props={adopt?:Adopt,active:Exclude<ViewKey,'graph'>,view:WorldView,preview?:Proposal,inspect:(id:string)=>void,seek:(at:number)=>void}
+export function Subview({adopt,active,view,preview,inspect,seek}:Props) {
+  const t=viewTemplate(view)
   const p=preview?.next ?? view
   const model=t.model
   return <div className="subview-scroll local-subview" key={active}>
@@ -153,19 +192,12 @@ export function Subview({active,view,preview,inspect}:Props) {
           <td>{model.eventTypes[a.emit]!.label}</td><td>{a.access==='rule'?'规则触发':'作者指定'}</td></tr>)}</tbody></table>}
       <details className="ob-panel"><summary>查看世界定义 · WDL {model.wdlVersion}</summary><pre>{JSON.stringify(model,null,2)}</pre></details>
     </>}
-    {active==='timeline' && <ol className="revision-list">
-      {lineage(view).map(r=><li key={r.rev}><span className="mono text-muted-ob">r{r.index} · 第 {r.tick} {t.defaultTickUnit}</span>
-        <strong>{describe(t,r.action)}</strong>
-        {r.action.kind==='act' ? view.events.filter(e=>e.tick===r.tick).map(e=><div key={e.id}>
-          {e.cause?'↳ ':''}{model.eventTypes[e.type]!.label}　{e.rule && model.rules?.[e.rule]?.label}
-        </div>) : <span className="text-muted-ob">档案修订，不推进时间</span>}
-      </li>)}
-    </ol>}
+    {active==='timeline' && <Entries view={view} seek={seek}/>}
     {active==='wiki' && (p.nodes.length ? <table className="ob-table"><thead><tr><th>实体</th><th>属性、关系与角色信念</th></tr></thead>
       <tbody>{orderedNodes(view,p).map(n=><tr key={n.id}><td>
         <button className="wiki-entity-btn" onClick={()=>inspect(n.id)}>{n.name}</button>
         <div className="text-muted-ob">{model.entityTypes[n.type]!.label}</div></td>
         <td>{facts(view,p,n.id)}</td></tr>)}</tbody></table> : <p>创建实体后，这里会显示实体档案。</p>)}
-    {active==='compare' && <Compare key={view.rev} view={view}/>}
+    {active==='compare' && <Compare adopt={adopt} key={view.rev} view={view}/>}
   </div>
 }

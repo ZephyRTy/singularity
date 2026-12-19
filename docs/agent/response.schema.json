@@ -7,6 +7,23 @@
     "ids": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "$ref": "#/definitions/id" } },
     "text": { "type": "string", "minLength": 1, "maxLength": 8192 },
     "scalar": { "type": ["string", "integer", "boolean"], "minimum": -9007199254740991, "maximum": 9007199254740991, "maxLength": 8192 },
+    "definitionsList": {
+      "type":"array","minItems":1,"maxItems":32,
+      "items":{
+        "type":"object","additionalProperties":false,"required":["kind","key","label"],
+        "properties":{
+          "kind":{"enum":["entity","integer","boolean","string","relation"]},
+          "key":{"type":"string","pattern":"^[a-zA-Z][a-zA-Z0-9_]{0,63}$"},
+          "label":{"type":"string","minLength":1,"maxLength":48},
+          "subject":{"$ref":"#/definitions/id"},"target":{"$ref":"#/definitions/id"},"many":{"type":"boolean"}
+        },
+        "oneOf":[
+          {"properties":{"kind":{"const":"entity"},"subject":false,"target":false,"many":false}},
+          {"properties":{"kind":{"const":"relation"}},"required":["subject","target","many"]},
+          {"properties":{"kind":{"enum":["integer","boolean","string"]},"target":false,"many":false},"required":["subject"]}
+        ]
+      }
+    },
     "intent": {
       "type": "object", "additionalProperties": false, "required": ["action","args"],
       "properties": {
@@ -105,7 +122,7 @@
     "draft": {
       "type": "object", "additionalProperties": false, "required": ["kind","edits","assumptions"],
       "properties": {
-        "kind": { "const": "draft" },
+        "kind": { "const": "draft" }, "definitions":{"$ref":"#/definitions/definitionsList"},
         "edits": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/definitions/edit" } },
         "assumptions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/text" } }
       }
@@ -127,6 +144,11 @@
         { "$ref": "#/definitions/tool" },
         { "$ref": "#/definitions/answer" },
         { "$ref": "#/definitions/form" },
+        {
+          "type":"object","additionalProperties":false,"required":["kind","title","tick"],
+          "properties":{"kind":{"const":"chronicle"},"title":{"type":"string","minLength":1,"maxLength":48},
+            "tick":{"type":["integer","null"],"minimum":-9007199254740991,"maximum":9007199254740991}}
+        },
         { "$ref": "#/definitions/clarify" },
         { "$ref": "#/definitions/draft" },
         { "$ref": "#/definitions/simulation" },
