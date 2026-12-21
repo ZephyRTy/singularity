@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { expect, it, afterEach, vi } from 'vitest'
 import { buildPrompt, parseReply, remember, type Exchange } from './compose'
+import { storedAction } from '../../application/src/input'
 import { endpoint, finalText, readBody, responses } from './responses'
 import { authorize, catalog, renew, type Session } from './chatgpt'
 import type { WorldView } from '../../contracts/src'
@@ -117,6 +118,45 @@ it('rejects oversized, empty or privileged creative output',()=>{
     {recordIds:null},{commands:[]},{approvedBy:'owner'},{kind:'manuscript'}]) {
     const raw=JSON.stringify({kind:'answer',text:'示例',recordIds:[],...change})
     expect(()=>parseReply(raw,view,'设计一个国家',true)).toThrow('E_RESPONSE')
+  }
+})
+
+it('uses a complete parseable extraction example and validates its local references',()=>{
+  const prompt=buildPrompt(view, '海国定都雾港',false,'extract')
+  const example=prompt.instructions.split('\n').find(line=>line.startsWith('{"kind":"draft"'))!
+  expect(parseReply(example,view,prompt.source,false,'extract')).toMatchObject({kind:'author',draft:JSON.parse(example)})
+})
+
+it('canonicalizes model-only wrappers without relaxing local commands or evidence',()=>{
+  const flat={op:'assert',subject:'lin',predicate:'memberOf',target:'guild',basis:'inferred',evidence:'林'}
+  const draft={kind:'draft',definitions:[],edits:[flat]}
+  const parse=(item:object)=>parseReply(JSON.stringify({...draft,edits:[item]}),view,source,true)
+  expect(parse(flat)).toEqual({kind:'author',text:source,draft:{kind:'draft',assumptions:[],edits:[
+    {command:link,basis:'inferred',evidence:[{messageId:'source',quote:'林'}]}
+  ]}})
+  expect(parse({...flat,evidence:{quote:'林'}})).toEqual(parse(flat))
+  expect(()=>storedAction({kind:'author',text:source,draft})).toThrow('E_DRAFT')
+  expect(()=>parse({...flat,evidence:'虚构'})).toThrow('E_EVIDENCE')
+  expect(()=>parse({...flat,evidence:{messageId:'other',quote:'林'}})).toThrow('E_EVIDENCE')
+  expect(()=>parse({...flat,execute:true})).toThrow('E_DRAFT')
+  expect(()=>parseReply(JSON.stringify(draft),view,source,false)).toThrow('E_SCOPE')
+})
+
+it('reports only safe draft sections and indices and never guesses scalar belief holders',()=>{
+  const ok=JSON.parse(reply(link)).edits[0]
+  const bad={...ok,command:{op:'assert',subject:'lin',predicate:'timeCredit',value:30}}
+  const draft={kind:'draft',edits:[ok,bad]}
+  for(const [data,code] of [
+    [draft,'E_DRAFT_COMMAND:2'],
+    [{...draft,edits:[{...ok,evidence:[]}]},'E_DRAFT_EVIDENCE:1'],
+    [{...draft,edits:[{...ok,basis:'maybe'}]},'E_DRAFT_BASIS:1'],
+    [{...draft,edits:[{...ok,privateName:'privateValue'}]},'E_DRAFT_EDIT:1'],
+    [{...draft,edits:[ok],definitions:[{kind:'entity',key:'bad key',label:'城市'}]},'E_DRAFT_DEFINITION:1'],
+    [{...draft,edits:[ok],assumptions:'privateValue'},'E_DRAFT_ASSUMPTIONS'],
+    [{...draft,edits:[]},'E_DRAFT_EDITS'],
+    [{...draft,edits:Array(65).fill(ok)},'E_DRAFT_LIMIT']
+  ] as const){
+    expect(()=>parseReply(JSON.stringify(data),view,source,true)).toThrow(expect.objectContaining({message:'E_DRAFT',code}))
   }
 })
 

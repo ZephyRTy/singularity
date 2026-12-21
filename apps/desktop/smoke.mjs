@@ -191,7 +191,7 @@ try {
   assert.deepEqual(errors, [])
   await app.close()
   app = await launch()
-  const reopened = await app.firstWindow()
+  let reopened = await app.firstWindow()
   reopened.setDefaultTimeout(6000)
   reopened.on('console',checkConsole)
   await reopened.locator('[data-entity=lin]').getByText('28 日', {exact:true}).waitFor()
@@ -256,10 +256,65 @@ try {
   await button('移除').click()
   await button('返回对话').click()
   await tool('批量建档')
+  // Long mixed drafts must keep the branch and both sets of actions in reach.
+  const edit = i => reopened.locator('[data-edit="'+i+'"]')
+  const inFrame=locator=>locator.evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth &&
+      el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+  })
+  const names=Array.from({length:20},(_,i)=>'守钟人'+(i+1))
+  await reopened.getByLabel('设定原文').fill(names.join('、'))
+  for(const [i,name] of names.entries()){
+    await button('+ 实体').click()
+    await edit(i).getByLabel('名称').fill(name)
+    if([1,9,18].includes(i))await edit(i).getByLabel('依据').selectOption('inferred')
+  }
+  await reopened.locator('.draft-form .author-editor').evaluate(el=>el.scrollTop=0)
+  assert.ok(await inFrame(button('预览变更')))
+  assert.ok(await inFrame(reopened.locator('[name=target]')))
+  await button('预览变更').click()
+  const commit=button('确认落墨至试演')
+  await commit.waitFor()
+  const feed=reopened.locator('.manuscript-feed')
+  assert.ok(await feed.evaluate(el=>el.scrollHeight>el.clientHeight))
+  const checks=reopened.locator('.inference-row input')
+  assert.deepEqual(await checks.evaluateAll(list=>list.map(el=>el.ariaLabel)),['确认推断 2','确认推断 10','确认推断 19'])
+  const startY=(await commit.boundingBox()).y
+  for(const fraction of [0,0.5,1]){
+    await feed.evaluate((el,f)=>el.scrollTop=(el.scrollHeight-el.clientHeight)*f,fraction)
+    assert.equal((await commit.boundingBox()).y,startY)
+    for(const control of [commit,button('返回修改'),button('舍弃')])assert.ok(await inFrame(control))
+  }
+  await button('定位待确认').click()
+  assert.ok(await reopened.getByLabel('确认推断 2').evaluate(el=>document.activeElement===el))
+  await reopened.getByLabel('确认推断 2').check()
+  await reopened.getByText('待确认 2 / 3').waitFor()
+  await reopened.locator('#split-resizer').press('Home')
+  assert.equal(await reopened.locator('.review-footer').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+  if (process.env.SINGULARITY_SHOTS) await reopened.locator('.manuscript-pane').screenshot({
+    path:join(process.env.SINGULARITY_SHOTS,'batch-review.png'),scale:'css'
+  })
+  await reopened.locator('#split-resizer').press('End')
+  await button('只看待确认').click()
+  assert.equal(await reopened.locator('.proposal-row').count(),2)
+  // Filtered items leave the DOM as soon as they are checked.
+  await reopened.getByLabel('确认推断 19').click()
+  await reopened.getByLabel('确认推断 19').waitFor({state:'detached'})
+  assert.equal(await commit.isDisabled(),true)
+  assert.equal(await reopened.locator('.proposal-row').count(),1)
+  await reopened.getByLabel('确认推断 10').check()
+  assert.equal(await reopened.locator('.proposal-row').count(),20)
+  assert.ok(await commit.isEnabled())
+  await reopened.getByLabel('确认推断 2').uncheck()
+  assert.ok(await commit.isDisabled())
+  await button('返回修改').click()
+  await button('预览变更').click()
+  await reopened.getByText('待确认 3 / 3').waitFor()
+  await button('舍弃').click()
   const source = '苏有 30 日寿命，向钟表行会报到。'
   await reopened.getByLabel('设定原文').fill(source)
   await button('+ 实体').click()
-  const edit = i => reopened.locator('[data-edit="'+i+'"]')
   await edit(0).getByLabel('名称').fill('苏')
   await button('+ 属性或关系').click()
   await edit(1).getByLabel('取值').fill('30')
@@ -281,7 +336,7 @@ try {
   await reopened.getByText('建档依据 · r2').waitFor()
   assert.equal(await reopened.locator('.author-source').first().innerText(),source)
   await shot('evidence')
-  await reopened.locator('.folio-archive-toggle').click()
+  await reopened.locator('.folio-archive-toggle[aria-expanded]').click()
   assert.equal(await reopened.locator('.folio-history button').count(),2)
   await button('上一修订').click()
   await reopened.getByText(/历史只读/).waitFor()
@@ -368,27 +423,54 @@ try {
 
   const calls=[]
   const payload=i=>JSON.parse(calls.at(i).body.input[0].content[0].text)
-  const country='潮汐国\n制钟师苏是潮钟行会的一员，负责征收寿命税。'
+  const country='潮汐国\n制钟师苏是钟表行会的一员，负责征收寿命税。'
   const capital=country+'\n首都潮钟城建在海堤上。'
   server=createServer(async (req,res)=>{
+    if(req.method==='GET' && req.url==='/v1/models') return res.writeHead(200,{'Content-Type':'application/json'}).end(
+      JSON.stringify({data:[{id:'fixture'},{id:'fixture-pro',supported_reasoning_efforts:['low','high']}]}))
     let raw=''
     for await (const chunk of req) raw+=chunk
     calls.push({path:req.url,auth:req.headers.authorization,body:JSON.parse(raw)})
     if (calls.length===1) return // cancellation
     const {source,history}=payload(-1)
     if (source==='模拟失败') {res.writeHead(503).end();return}
-    const reply=source==='记下大战结束' ? {kind:'chronicle',title:'大战结束',tick:null} :
+    const reply=source==='北岸有一座塔' ? {kind:'draft',edits:[
+      {op:'create',type:'entity',ref:'@a',name:'塔',basis:'stated',evidence:source},
+      {op:'create',type:'entity',ref:'@b',name:'北岸',basis:'stated',evidence:[]}
+    ]} : source==='记下大战结束' ? {kind:'chronicle',title:'大战结束',tick:null} :
       source==='海国定都雾港' ? {kind:'draft',definitions:[
         {kind:'entity',key:'country',label:'国家'},{kind:'entity',key:'city',label:'城市'},
         {kind:'relation',key:'capital',label:'首都',subject:'country',target:'city',many:false}
-      ],assumptions:[],edits:[
+      ],edits:[
         {op:'create',ref:'@a',type:'country',name:'海国'},
         {op:'create',ref:'@b',type:'city',name:'雾港'},
-        {op:'assert',subject:'@a',predicate:'capital',target:'@b',holder:null}
-      ].map(command=>({command,basis:'stated',evidence:[{messageId:'source',quote:source}]}))} :
+        {op:'assert',subject:'@a',predicate:'capital',target:'@b'}
+      ].map(command=>({...command,basis:'stated',evidence:source}))} :
       source==='让林向钟表行会支付 7 日' ? {kind:'form',key:'payTime',args:{from:'林',to:'钟表行会',amount:7}} :
       source==='撤销一条关系' ? {kind:'form',key:'relation',args:{}} :
-      source==='设计一个国家' ? {kind:'answer',text:country,recordIds:[]} :
+      source==='另建一个钟表行会' ? {
+        kind:'creation',text:'钟表行会。最近一年大钟失准。每次划转收取摆差费。',groups:[
+          {group:'行会',edits:[{command:{op:'create',type:'guild',name:'钟表行会',ref:'@other'},basis:'stated',
+            evidence:[{messageId:'manuscript',quote:'钟表行会'}]}]}]
+      } :
+      source==='让钟表行会在潮汐国开展业务' ? {
+        kind:'amend',text:'钟表行会在潮汐国开展业务。',changes:[{op:'add',group:{
+          group:'业务关系',definitions:[{kind:'relation',key:'operatesIn',label:'开展业务',subject:'guild',target:'country',many:true}],
+          edits:[{op:'create',ref:'@org',type:'guild',name:'钟表行会'},
+            {op:'assert',subject:'@org',predicate:'operatesIn',target:'@country',holder:null}]
+            .map(command=>({command,basis:'stated',evidence:[{messageId:'manuscript',quote:'钟表行会在潮汐国开展业务。'}]}))
+        }}]
+      } :
+      source==='设计一个国家' ? {kind:'creation',text:country,groups:[
+        {group:'国家',definitions:[{kind:'entity',key:'country',label:'国家'}],edits:[{
+          command:{op:'create',type:'country',name:'潮汐国',ref:'@country'},basis:'stated',
+          evidence:[{messageId:'manuscript',quote:'潮汐国'}]}]},
+        {group:'人物与组织',edits:[
+          {op:'create',type:'person',name:'苏',ref:'@su'},
+          {op:'create',type:'guild',name:'钟表行会',ref:'@guild'},
+          {op:'assert',subject:'@su',predicate:'memberOf',target:'@guild',holder:null}
+        ].map(command=>({command,basis:'stated',evidence:[{messageId:'manuscript',quote:'制钟师苏是钟表行会的一员'}]}))}
+      ]} :
       source==='它的首都在哪里？' && history?.at(-1)?.assistant===country ? {kind:'answer',text:capital,recordIds:[]} :
       source.startsWith('潮汐国') ? {kind:'draft',assumptions:[],edits:[{
         command:{op:'create',type:'person',ref:'@su',name:'苏'},basis:'stated',evidence:[{messageId:'source',quote:'制钟师苏'}]
@@ -403,6 +485,12 @@ try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   await button('连接 AI').click()
   await shot('connections')
+  await reopened.getByLabel('连接方式').selectOption('agy')
+  assert.equal(await reopened.getByLabel(/记住委托方式/).isChecked(),true)
+  await reopened.getByLabel('连接方式').selectOption('chatgpt')
+  assert.equal(await reopened.getByLabel(/启动时自动恢复并联网/).isChecked(),true)
+  await reopened.getByLabel('连接方式').selectOption('api')
+  assert.equal(await reopened.getByLabel(/加密保存 API 连接/).isChecked(),false)
   const base='http://127.0.0.1:'+server.address().port+'/v1'
   await reopened.locator('[name=base]').fill(base)
   await reopened.locator('[name=model]').fill('fixture')
@@ -463,7 +551,7 @@ try {
     assert.equal(auth,'Bearer fake-key')
     assert.equal(body.store,false)
     const context=JSON.parse(body.input[0].content[0].text)
-    assert.equal(context.entities.length,i===2?2:0)
+    assert.deepEqual(context.entities.map(n=>n.name),i===2?['港']:[])
     for(const entity of context.entities) assert.deepEqual(Object.keys(entity).sort(),['id','name','type'])
   }
   assert.equal(await reopened.locator('.local-network [data-entity]').count(),2)
@@ -524,7 +612,7 @@ try {
   assert.equal(await reopened.locator('.local-network [data-entity]').count(),0)
   await createLocal('time-market','时间集市')
   await chatInput.waitFor()
-  assert.deepEqual(await reopened.locator('.local-action button:visible').allTextContents(),['工具','发送'])
+  assert.deepEqual(await reopened.locator('.local-action button:visible').allTextContents(),['工具','素材库','fixture · 默认 ▾','发送'])
   await shot('single-input')
   await chatInput.fill('设计一个国家')
   await button('发送').click()
@@ -536,12 +624,37 @@ try {
   assert.equal(await prose.inputValue(),country)
   await button('舍弃并返回').click()
   assert.equal(await chatInput.inputValue(),'')
+  await chatInput.fill('拆解上一条回复中的实体')
+  await button('发送').click()
+  const candidates=thread.getByLabel('手稿拆解')
+  await candidates.getByText(/已识别 4 项 · 已选 1 项/).waitFor()
+  assert.equal(await thread.locator('.ai-request').getByText(/潮汐国/).count(),0)
+  await button('核对所选草稿').click()
+  await reopened.locator('.author-line input[value=潮汐国]').first().waitFor()
+  assert.equal(await reopened.locator('.author-line').count(),1)
+  await button('返回对话').click()
+  await button('舍弃草稿').click()
+  await chatInput.fill('保留未发文字')
+  await button('拆解实体').click()
+  const second=candidates.nth(1)
+  await second.getByLabel('人物与组织').check()
+  assert.equal(await chatInput.inputValue(),'保留未发文字')
+  await second.getByRole('button',{name:'核对所选草稿'}).click()
+  const identity=reopened.getByLabel('核对「钟表行会」身份')
+  await identity.waitFor()
+  assert.equal(await identity.inputValue(),'')
+  await identity.selectOption('guild')
+  await button('预览变更').click()
+  await reopened.getByText('复用 · 钟表行会 → guild',{exact:true}).waitFor()
+  await button('舍弃').click()
+  await button('返回对话').click()
+  assert.equal(calls.length,5)
   await chatInput.fill('它的首都在哪里？')
   await button('发送').click()
   await thread.getByText(/首都潮钟城/).waitFor()
   assert.deepEqual(payload(5).history,[{kind:'answer',user:'设计一个国家',assistant:country}])
   await shot('follow-up')
-  await thread.locator('.ai-turn').nth(1).getByRole('button',{name:'编辑手稿'}).click()
+  await thread.locator('.ai-turn').last().getByRole('button',{name:'编辑手稿'}).click()
   assert.equal(await prose.inputValue(),capital)
   await prose.fill(country+'税款用于筑堤。')
   await button('预览手稿').click()
@@ -567,6 +680,9 @@ try {
   await thread.getByText(/E_PROVIDER/).waitFor()
   assert.equal(await chatInput.inputValue(),'')
   await button('填回原文').click()
+  // Wait for the restore handler to focus the input and place its caret before replacing the text.
+  await reopened.waitForFunction(el=>document.activeElement===el && el.selectionStart===el.value.length,
+    await chatInput.elementHandle())
   assert.equal(await chatInput.inputValue(),'模拟失败')
   assert.equal(calls.length,8)
   await chatInput.fill('让林向钟表行会支付 7 日')
@@ -648,6 +764,21 @@ try {
   await button('确认落墨至正史').waitFor()
   await button('舍弃').click()
   assert.equal(calls.length,12)
+  await button('模型与思考强度').click()
+  await button('获取模型列表').click()
+  await reopened.getByLabel('本次模型').selectOption('fixture-pro')
+  await reopened.getByLabel('思考强度',{exact:true}).selectOption('high')
+  await shot('model-picker')
+  await reopened.keyboard.press('Escape')
+  await chatInput.fill('北岸有一座塔')
+  await button('发送').click()
+  await thread.getByText(/E_DRAFT_EVIDENCE · 第 2 条设定/).waitFor()
+  await button('手动整理原文').click()
+  assert.equal(await reopened.getByLabel('设定原文').inputValue(),'北岸有一座塔')
+  assert.equal(await reopened.locator('.author-line').count(),0)
+  await button('返回对话').click()
+  await button('舍弃草稿').click()
+  assert.equal(calls.length,13)
   await reopened.locator('#btn-settings').click()
   await button('断开连接').click()
   await button('使用 API').waitFor()
@@ -662,8 +793,24 @@ try {
   await button('确认落墨至正史').click()
   await reopened.locator('[data-view=timeline]').click()
   await reopened.getByText(/第 12 日 · 重载恢复/).waitFor()
+  assert.equal(calls[12].body.model,'fixture-pro')
+  assert.deepEqual(calls[12].body.reasoning,{effort:'high'})
+  await button('对话历史').click()
+  const logs=reopened.getByRole('dialog',{name:'对话历史'})
+  await logs.getByLabel('只看失败').check()
+  const failure=logs.locator('article').filter({hasText:'北岸有一座塔'})
+  await failure.getByText(/E_DRAFT_EVIDENCE/).waitFor()
+  await failure.getByText('诊断详情').click()
+  await failure.locator('pre').filter({hasText:'北岸有一座塔'}).waitFor()
+  await shot('history')
+  await button('清空本分支记录').click()
+  await button('确认清空').click()
+  await logs.getByText('没有失败记录').waitFor()
+  await logs.getByLabel('只看失败').uncheck()
+  await logs.getByText('暂无对话记录').waitFor()
+  await reopened.keyboard.press('Escape')
   assert.equal(await reopened.getByText(/潮汐日/).count(),0)
-  assert.equal(calls.length,12)
+  assert.equal(calls.length,13)
   await createLocal('empty-world','空白世界')
   await button('＋ 纪事').click()
   await reopened.locator('[name=title]').fill('帝国灭亡')
@@ -681,7 +828,159 @@ try {
   await reopened.locator('[data-entity]').filter({hasText:'北境帝国'}).waitFor()
   await button('回到末端').click()
   await reopened.locator('.empty-observatory').waitFor()
-  assert.equal(calls.length,12)
+  assert.equal(calls.length,13)
+  await createLocal('time-market','时间集市')
+  await button('连接 AI').click()
+  await reopened.locator('[name=base]').fill(base)
+  await reopened.locator('[name=model]').fill('fixture')
+  await reopened.locator('[name=key]').fill('fake-key')
+  await button('使用 API').click()
+  await button('断开连接').waitFor()
+  await reopened.keyboard.press('Escape')
+  await chatInput.fill('设计一个国家')
+  await button('发送').click()
+  const reviewCard=reopened.getByRole('region',{name:'对话提案'})
+  await reviewCard.getByText(/新增实体 1/).waitFor()
+  await reopened.reload()
+  await reviewCard.getByRole('button',{name:'重新预览草稿'}).click()
+  await reviewCard.getByText(/新增实体 1/).waitFor()
+  assert.equal(calls.length,14)
+  await chatInput.fill('让钟表行会在潮汐国开展业务')
+  await button('发送').click()
+  const chooseGuild=reviewCard.getByLabel(/选择身份 钟表行会/)
+  await chooseGuild.waitFor()
+  assert.equal(payload(-1).pending.items.length,1)
+  assert.equal(payload(-1).history,undefined)
+  await chooseGuild.selectOption('guild')
+  const confirmCard=reviewCard.getByRole('button',{name:'确认落墨至试演'})
+  await confirmCard.waitFor()
+  assert.equal(await confirmCard.isDisabled(),true)
+  await reviewCard.getByLabel(/涉及已有对象/).check()
+  await shot('conversation-review')
+  await chatInput.fill('拆解实体')
+  await button('发送').click()
+  await reopened.locator('.ai-reply').last().getByText(/提案 v.*已识别/).waitFor()
+  assert.equal(await confirmCard.isEnabled(),true)
+  assert.equal(calls.length,15)
+  await chatInput.fill('好')
+  await button('发送').click()
+  await reviewCard.getByRole('alert').waitFor()
+  assert.equal(calls.length,15)
+  await chatInput.clear()
+  await chatInput.dispatchEvent('paste')
+  await chatInput.fill('确认把这份提案落墨到试演')
+  await button('发送').click()
+  assert.equal(await chatInput.inputValue(),'确认把这份提案落墨到试演')
+  assert.equal(await confirmCard.isVisible(),true)
+  await chatInput.clear()
+  await chatInput.fill('确认把这份提案落墨到试演')
+  await button('发送').click()
+  await reopened.getByRole('tab',{name:'试演 r1'}).waitFor()
+  await reopened.locator('.local-network svg').getByText('开展业务',{exact:true}).waitFor()
+  assert.equal(await reopened.locator('[data-entity=guild]').count(),1)
+  assert.equal(calls.length,15)
+  await chatInput.fill('另建一个钟表行会')
+  await button('发送').click()
+  await chooseGuild.selectOption('new')
+  await confirmCard.click()
+  await reopened.getByRole('tab',{name:'试演 r2'}).waitFor()
+  await button('拟定待定纪事').click()
+  assert.equal(await reopened.locator('[name=precision]').inputValue(),'unknown')
+  assert.equal(await reopened.locator('[name=body]').inputValue(),'最近一年大钟失准')
+  await button('预览变更').click()
+  await button('确认落墨至试演').click()
+  await button('起草规则').click()
+  const draftRule=await reopened.getByLabel('规则草案（仅文字）').inputValue()
+  assert.match(draftRule,/每次划转收取摆差费/)
+  assert.match(draftRule,/费率或定额：待确认/)
+  await button('预览手稿').click()
+  await button('确认落墨至试演').click()
+  await reopened.getByRole('tab',{name:'试演 r4'}).waitFor()
+  await reopened.locator('[data-view=rules]').click()
+  await reopened.getByText('规则草案 · 未启用 · r4',{exact:true}).click()
+  await reopened.locator('.ob-panel').getByText(/每次划转收取摆差费/).waitFor()
+  await reopened.locator('[data-view=graph]').click()
+  await reopened.getByText(/核对重复实体 · 1 组/).click()
+  const fromDuplicate=reopened.getByLabel('待合并对象',{exact:true})
+  await fromDuplicate.waitFor()
+  const duplicateId=await fromDuplicate.locator('option').evaluateAll(options=>options.find(o=>o.value && o.value!=='guild').value)
+  await fromDuplicate.selectOption(duplicateId)
+  await reopened.getByLabel('保留对象',{exact:true}).selectOption('guild')
+  await button('预览修复至试演').waitFor()
+  await reopened.getByText('可交易寿命 · 未知',{exact:true}).waitFor()
+  await button('预览修复至试演').scrollIntoViewIfNeeded()
+  await shot('duplicate-review')
+  await button('预览修复至试演').click()
+  await reopened.getByText(/保留旧修订和历史引用/).waitFor()
+  await button('确认落墨至试演').click()
+  await reopened.getByRole('tab',{name:'试演 r5'}).waitFor()
+  assert.equal(await reopened.locator('[data-entity="'+duplicateId+'"]').count(),0)
+  assert.equal(await reopened.locator('[data-entity=guild]').count(),1)
+  assert.equal(calls.length,16)
+  await chatInput.fill('另建一个钟表行会')
+  await button('素材库').click()
+  await button('引用实体').first().click()
+  await button('发送').click()
+  await chooseGuild.selectOption('new')
+  await confirmCard.waitFor()
+  assert.equal(payload(-1).focus,'guild')
+  assert.equal(payload(-1).history,undefined)
+  assert.equal(calls.length,17)
+  await app.close()
+  app=await launch()
+  reopened=await app.firstWindow()
+  reopened.setDefaultTimeout(10000)
+  reopened.on('pageerror',err=>errors.push(err.message))
+  const resumed=reopened.getByRole('region',{name:'对话提案'})
+  await resumed.getByRole('button',{name:'重新预览草稿'}).waitFor()
+  assert.equal(await resumed.getByRole('button',{name:'确认落墨至试演'}).count(),0)
+  await resumed.getByText(/版本记录 · 2 版/).click()
+  await resumed.getByText(/身份选择 ·/).waitFor()
+  await resumed.getByRole('button',{name:'恢复 v1 为新版本'}).click()
+  await resumed.getByLabel(/选择身份 钟表行会/).waitFor()
+  await button('暂存并收起').click()
+  await button('素材库').click()
+  await button('恢复草稿').waitFor()
+  await shot('creation-library')
+  await button('恢复草稿').click()
+  await button('重新预览草稿').click()
+  await resumed.getByLabel(/选择身份 钟表行会/).waitFor()
+  await button('舍弃对话提案').click()
+  await button('素材库').click()
+  await button('查看原文').first().click()
+  await button('本机拆解实体').click()
+  await reopened.getByLabel('手稿拆解').getByText(/已识别 1 项/).waitFor()
+  assert.equal(calls.length,17)
+  await reopened.locator('#btn-settings').click()
+  await button('使用 API').waitFor()
+  await reopened.keyboard.press('Escape')
+  if(process.env.SINGULARITY_TEST_VAULT==='1'){
+    // Exercise a real quit and restart using only a fixture key in the temporary profile.
+    await reopened.locator('#btn-settings').click()
+    await reopened.locator('[name=base]').fill(base)
+    await reopened.locator('[name=model]').fill('fixture')
+    await reopened.locator('[name=key]').fill('fake-key')
+    await reopened.getByLabel(/加密保存 API 连接/).check()
+    await button('使用 API').click()
+    await button('断开连接').waitFor()
+    await app.close()
+    app=await launch()
+    const restored=await app.firstWindow()
+    restored.setDefaultTimeout(10000)
+    await restored.locator('#provider-label').filter({hasText:'API'}).waitFor()
+    const binding=await restored.evaluate(()=>window.singularity.agent.status())
+    assert.deepEqual(binding,{kind:'api',model:'fixture',base,id:binding.id,remembered:true})
+    assert.equal(calls.length,17)
+    await restored.locator('#btn-settings').click()
+    await restored.getByRole('button',{name:'断开连接'}).click()
+    await restored.getByRole('button',{name:'使用 API'}).waitFor()
+    await app.close()
+    app=await launch()
+    const cleared=await app.firstWindow()
+    await cleared.locator('#provider-label').waitFor()
+    assert.equal((await cleared.evaluate(()=>window.singularity.agent.startup())).kind,'offline')
+    assert.equal(calls.length,17)
+  }
   assert.deepEqual(errors, [])
   const workingSetKiB = await app.evaluate(({app}) =>
     app.getAppMetrics().reduce((total, item) => total + item.memory.workingSetSize, 0))

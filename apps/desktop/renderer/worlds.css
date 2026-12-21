@@ -22,7 +22,7 @@
 .local-delta { color: var(--trial-dark); }
 .local-log { display: grid; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--ob-border); }
 .local-track {
-  display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center;
+  display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 10px;
   font-size: 11.5px; color: var(--ob-text-secondary); white-space: nowrap;
 }
 .local-track.trial { color: var(--trial-dark); }
@@ -92,12 +92,18 @@
 .folio-beliefs { color: var(--belief-light); }
 .local-world .proposal-header .badge { flex: none; }
 .local-world .proposal-header .flex-row { min-width: 0; }
-.local-world .bottom-timeline { gap: 6px; }
-.local-world .ruler-toggle { padding: 3px 8px; font-size: 12px; }
-.local-world .ruler-node-btn + .ruler-node-btn { margin-left: 32px; position: relative; }
-.local-world .ruler-node-btn + .ruler-node-btn::before {
-  content: ''; position: absolute; left: -37px; width: 32px; height: 1px; background: var(--ob-border-strong);
+.local-world .bottom-timeline { gap: 0; padding: 0; }
+.local-world .ruler-toggle { padding: 4px 8px; font-size: 11.5px; height: 26px; flex-shrink: 0; }
+.folio-meta-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.folio-dot { color: var(--ms-text-muted); }
+.folio-starter {
+  display: flex; flex-direction: column; gap: 8px;
+  padding-top: 14px; border-top: 1px solid var(--ms-border);
 }
+.folio-starter-label { font-size: 11.5px; font-weight: 500; color: var(--ms-text-muted); }
+.folio-starter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.local-library { padding-bottom: 12px; }
+.sg-dialog .dialog-body { padding-bottom: 28px; }
 .local-subview { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .local-subview > * { flex-shrink: 0; }
 .local-subview pre { white-space: pre-wrap; font: 12px/1.6 var(--font-mono); }

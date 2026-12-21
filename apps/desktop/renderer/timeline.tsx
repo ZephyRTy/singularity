@@ -45,9 +45,9 @@ export function timelineAction(view:WorldView,mode:string,data:FormData):Action{
 
 export function DefinitionList({items}:{items?:Definition[]}){
   if(!items?.length)return null
-  return <div className="definitions">{items.map(d=><div key={d.key}>
-    新增{d.kind==='entity'?'类型':d.kind==='relation'?'关系':'属性'} · {d.label}（{d.key}）
-    {d.kind!=='entity' && <div>{d.subject} → {d.kind==='relation'?d.target+(d.many?' · 多值':' · 单值'):d.kind}</div>}
+  return <div className="definitions">{items.map(d=><div className="definitions-row" key={d.key}>
+    <strong>新增{d.kind==='entity'?'类型':d.kind==='relation'?'关系':'属性'} · {d.label}（{d.key}）</strong>
+    {d.kind!=='entity' && <span>{d.subject} → {d.kind==='relation'?d.target+(d.many?' · 多值':' · 单值'):d.kind}</span>}
   </div>)}</div>
 }
 
@@ -79,9 +79,10 @@ export function TimeFields({view:v,mode,seed}:{view:WorldView,mode:string,seed?:
     {kind!=='entity' && <label>主体类型<select name="subject">{types}</select></label>}
     {kind==='relation' && <><label>目标类型<select name="object">{types}</select></label><label><input type="checkbox" name="many"/>允许多值</label></>}
   </>
+  const fixed=new Set(v.history.filter(r=>r.action.kind==='repair').map(r=>r.rev))
   const options=entries.map(e=><option key={e.id} value={e.id}>{e.tick===null?'待定':dateLabel(v,e.tick)} · {e.title}</option>)
   return <>
-    {mode==='move'?<label className="wide">调整条目<select name="item" required>{options}</select></label>:<>
+    {mode==='move'?<label className="wide">调整条目<select name="item" required>{options.filter((_,i)=>!fixed.has(entries[i]!.id))}</select></label>:<>
       <label className="wide">纪事标题<input required name="title" maxLength={48} defaultValue={seed?.title}/></label>
       <label className="wide">纪事原文<textarea name="body" maxLength={8192} rows={3} defaultValue={seed?.text}/></label>
     </>}
@@ -111,11 +112,12 @@ export function TimeBar({view:v,seek,open,locked,canEdit}:{view:WorldView,seek:(
   const times=[...new Set(entries.flatMap(e=>e.tick!==null && e.tick<=clock?[e.tick]:[]))]
   function jump(n:number){setTemp(undefined);if(n!==v.tick && n<=clock && Number.isSafeInteger(n))seek(n)}
   return <div className="time-bar">
-    <form onSubmit={e=>{e.preventDefault();jump(coordinate(v,Number(new FormData(e.currentTarget).get('jump'))))}}>
+    <form className="time-jump-form" onSubmit={e=>{e.preventDefault();jump(coordinate(v,Number(new FormData(e.currentTarget).get('jump'))))}}>
       <input name="jump" type="number" disabled={locked} aria-label="跳转时间" required max={position(v,clock)}
         key={v.tick+'-'+v.rev} defaultValue={position(v,v.tick)} title={v.timeline!.calendar.span===1 && v.timeline!.calendar.zero?'输入日期后回车':'输入相对刻数后回车'}/>
     </form>
-    <div className="time-scale" data-start={position(v,lo)} data-end={position(v,hi)}>
+    <span className="time-bound mono" aria-hidden="true">{position(v,lo)}</span>
+    <div className="time-scale">
       <div>{times.filter(n=>n>=lo&&n<=hi).map(n=><i key={n} style={{left:(n-lo)/width*100+'%'}}/>)}</div>
       <input type="range" min={lo} max={hi} step={1} disabled={locked} value={temp??v.tick}
         aria-label="世界时间" aria-valuetext={dateLabel(v,temp??v.tick)} onChange={e=>setTemp(e.target.valueAsNumber)}
@@ -128,10 +130,12 @@ export function TimeBar({view:v,seek,open,locked,canEdit}:{view:WorldView,seek:(
             (next<0?times.findLast(n=>n<v.tick)??min:times.find(n=>n>v.tick)??clock):Math.min(clock,v.tick+next))
         }} onKeyUp={e=>{if(temp!==undefined)jump(e.currentTarget.valueAsNumber)}}/>
     </div>
-    <button disabled={locked} title="更改时间线缩放" onClick={()=>setZoom(zoom===16?1:zoom*2)}>{zoom}×</button>
-    <button disabled={locked} title="回到本稿末端" onClick={()=>jump(clock)}>{dateLabel(v,temp??v.tick)}{v.tick!==clock?' ↦':''}</button>
-    {canEdit && <button disabled={locked} onClick={()=>open('note')}>＋ 纪事</button>}
-    <button disabled={locked} onClick={()=>open('fork')}>分叉</button>
+    <span className="time-bound mono" aria-hidden="true">{position(v,hi)}</span>
+    <button type="button" className="time-chip mono" disabled={locked} title="更改时间线缩放" onClick={()=>setZoom(zoom===16?1:zoom*2)}>{zoom}×</button>
+    <button type="button" className={'time-chip'+(v.tick!==clock?' is-past':'')} disabled={locked} title="回到本稿末端" onClick={()=>jump(clock)}>{dateLabel(v,temp??v.tick)}{v.tick!==clock?' ↦':''}</button>
+    <span className="dock-sep" aria-hidden="true"/>
+    {canEdit && <button type="button" className="time-action-btn" disabled={locked} onClick={()=>open('note')}>＋ 纪事</button>}
+    <button type="button" className="time-action-btn" disabled={locked} onClick={()=>open('fork')}>分叉</button>
   </div>
 }
 
@@ -144,24 +148,37 @@ export function Entries({view,seek}:{view:WorldView,seek:(n:number)=>void}){
     e.when.kind==='window'?dateLabel(view,e.when.from)+' 至 '+dateLabel(view,e.when.to)+' 前':
     'ref' in e.when?'时间待定 · '+entries.find(a=>a.id===('ref' in e.when?e.when.ref:''))?.title+
     (e.when.kind==='before'?'之前':e.when.kind==='after'?'之后':' 偏移 '+e.when.delta+' 刻'):'时间待定'
+  const filtered=entries.filter(e=>(!entity||e.subjects.includes(entity)) &&
+    (!period || (e.tick!==null && e.tick<period.end! && (e.end===null?e.tick>=period.tick!:e.end>period.tick!))))
   return <>
-    <select aria-label="实体轨迹" value={entity} onChange={e=>select(e.target.value)}>
-      <option value="">全部历史 · {entries.length} 条</option>
-      {view.nodes.map(n=><option key={n.id} value={n.id}>{n.name}的一生</option>)}
-    </select>
-    {entries.some(e=>e.end!==null) && <select aria-label="筛选时期" value={range} onChange={e=>filter(e.target.value)}>
-      <option value="">全部时期</option>
-      {entries.filter(e=>e.end!==null).map(e=><option key={e.id} value={e.id}>{e.title}</option>)}
-    </select>}
-    <ol className="revision-list">{entries.filter(e=>(!entity||e.subjects.includes(entity)) &&
-      (!period || (e.tick!==null && e.tick<period.end! && (e.end===null?e.tick>=period.tick!:e.end>period.tick!)))).map(e=><li key={e.id}>
-      <button disabled={e.tick===null||e.tick>clock} onClick={()=>e.tick!==null&&seek(e.tick)}>{label(e)} · {e.title}</button>
-      {e.text && e.text!==e.title && <p>{e.text}</p>}
-      {view.events.filter(event=>event.id.split(':')[0]==='e-'+e.id).map(event=><div key={event.id}>
-        {event.cause?'↳ ':''}{viewTemplate(view).model.eventTypes[event.type]?.label} {event.rule}
-      </div>)}
-    </li>)}</ol>
-    {!entries.length && <p>在起点写下第一条纪事，日期可以稍后补充。</p>}
+    <div className="subview-toolbar">
+      <select aria-label="实体轨迹" value={entity} onChange={e=>select(e.target.value)}>
+        <option value="">全部历史 · {entries.length} 条</option>
+        {view.nodes.map(n=><option key={n.id} value={n.id}>{n.name}的一生</option>)}
+      </select>
+      {entries.some(e=>e.end!==null) && <select aria-label="筛选时期" value={range} onChange={e=>filter(e.target.value)}>
+        <option value="">全部时期</option>
+        {entries.filter(e=>e.end!==null).map(e=><option key={e.id} value={e.id}>{e.title}</option>)}
+      </select>}
+      <span className="text-muted-ob mono" style={{marginLeft:'auto'}}>共 {filtered.length} 条记录</span>
+    </div>
+    <ol className="revision-list">{filtered.map(e=>{
+      const undated=e.tick===null
+      const planned=e.tick!==null && e.tick>clock
+      return <li key={e.id} className={undated?'is-undated':planned?'is-planned':''}>
+        <button className="timeline-entry-btn" disabled={undated||planned} onClick={()=>e.tick!==null&&seek(e.tick)}>
+          <span className={'badge mono '+(undated?'badge-ob-neutral':planned?'badge-ob-trial':'badge-ob-canon')}>{label(e)}</span>
+          <span className="timeline-entry-sep" aria-hidden="true"> · </span>
+          <strong className="timeline-entry-title">{e.title}</strong>
+        </button>
+        {e.text && e.text!==e.title && <p className="timeline-entry-body">{e.text}</p>}
+        {view.events.filter(event=>event.id.split(':')[0]==='e-'+e.id).map(event=><div className="timeline-subevent" key={event.id}>
+          <span>{event.cause?'↳ ':''}{viewTemplate(view).model.eventTypes[event.type]?.label}</span>
+          {event.rule && <span className="badge badge-ob-neutral mono">{event.rule}</span>}
+        </div>)}
+      </li>
+    })}</ol>
+    {!entries.length && <div className="ob-panel text-muted-ob">在起点写下第一条纪事，日期可以稍后补充。</div>}
   </>
 }
 

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { templateFor } from '../../templates/src'
 import { project } from '../../world-engine/src/settle.mjs'
 import { calculate, eventsOf, initial } from './operations'
+import { planRepair,withReferences } from './creation/repair'
 import { Store, type Row } from '../../storage/src/database'
 import type { Approval, Seed, Change, Revision, WorldView, Proposal, WorldAPI } from '../../contracts/src'
 import * as parse from './input'
@@ -19,6 +20,7 @@ const json = JSON.stringify
 const hash = (value: unknown) => createHash('sha256').update(json(value)).digest('hex')
 const uuid = (): string => randomUUID()
 function archiveVersion(kind:Revision['action']['kind']) {
+  if(kind==='repair')return 7
   if (['note','advance','date','fork','move','define','calendar'].includes(kind)) return 6
   if (kind==='manuscript') return 5
   if (kind==='remove' || kind==='relation') return 4
@@ -28,7 +30,7 @@ type Point = Parameters<WorldAPI['read']>[0]
 type Entry = Revision & { at: string }
 
 export class Worlds {
-  private pending = new Map<string, { change: Change, digest: string }>()
+  private pending = new Map<string, { change: Change, digest: string, owner?:symbol }>()
   constructor(readonly store: Store) {}
   private get db() { return this.store.db }
 
@@ -63,7 +65,8 @@ export class Worlds {
 
   private persist(world: string, entry: Entry, rows: Row[], seed?: Seed, imported = false, model?:Template['model']) {
     const { rev, parent, branch, tick, action, at } = entry
-    if(seed?.origin||archiveVersion(action.kind)===6||model)this.db.exec('PRAGMA user_version=2')
+    if(action.kind==='repair')this.db.exec('PRAGMA user_version=3')
+    else if((seed?.origin||archiveVersion(action.kind)===6||model) && this.store.version<2)this.db.exec('PRAGMA user_version=2')
     const source = seed ? { seed } : { type: imported ? 'import' : 'manual' }
     const evidence = action.kind === 'author' ? {
       ...source, text:action.text, definitions:action.draft.definitions, assumptions:action.draft.assumptions,
@@ -127,6 +130,15 @@ export class Worlds {
     if(origin && !calendar.name)Object.assign(calendar,{name:'起点历',anchor:origin.year,unit:origin.unit})
     return { world, branch, heads, rev, history, tick, name, template:t.key, timeline:{clock,entries:items,definitions,calendar},
       events:eventsOf(rows,items), ...project(t.model,rows) }
+  }
+
+  inspectRepair(input:Parameters<WorldAPI['inspectRepair']>[0]){
+    parse.fields(input,['world','branch','rev','from','to'])
+    const {world,branch,rev}=input
+    const view=this.read({world,branch,rev})
+    check(view.heads[branch]===rev,'E_STALE')
+    const t=this.definition(world,rev)
+    return withReferences(planRepair(t,this.store.active(world,rev,view.tick),input).report,view,t)
   }
 
   readAt(input:At):Slice {
@@ -266,23 +278,26 @@ export class Worlds {
     this.calculate(change,uuid())
   }
 
-  preview(input: Change): Proposal {
+  preview(input: Change,owner?:symbol): Proposal {
+    // Ownership never crosses IPC. A late generated draft cannot evict manual work.
+    for(const review of this.pending.values())check(review.owner===owner,'E_REVIEW_BUSY')
     const change = parse.change(input)
     const id = uuid()
     const result = this.calculate(change, id)
     // One workbench window has one active review. Never trust a renderer-supplied diff.
     this.pending.clear()
-    this.pending.set(id, { change, digest: hash(result) })
+    this.pending.set(id, { change, digest: hash(result),owner })
     return { id, impact:result.impact,before:result.before, next: result.next, tick: result.tick, events:result.events }
   }
 
   recover(input:string):Change|null {
     const world=parse.id(input)
     const pending=this.pending.values().next().value
-    return pending?.change.world===world ? structuredClone(pending.change) : null
+    return pending?.owner===undefined && pending?.change.world===world ? structuredClone(pending.change) : null
   }
 
-  reject(id: string) {
+  reject(id: string,owner?:symbol) {
+    check(this.pending.get(id)?.owner===owner,'E_CONFIRM')
     check(this.pending.delete(parse.id(id)), 'E_STALE')
   }
 
@@ -303,7 +318,7 @@ export class Worlds {
     return result.tick
   }
 
-  accept(input: Approval) {
+  accept(input: Approval,owner?:symbol) {
     const request = typeof input==='string' ? {id:input,confirmed:[]} : parse.fields(input,['id','confirmed'])
     const id = parse.id(request.id)
     const review = this.pending.get(id)
@@ -314,13 +329,15 @@ export class Worlds {
       check(receipt, 'E_STALE')
       return this.read({ world: String(receipt.world_id), branch: parse.branch(receipt.branch_id), rev: id })
     }
+    check(review.owner===owner,'E_CONFIRM')
     const { world, branch, action } = review.change
     const edit=baseEdit(action)
     const required = edit.kind==='author' ? edit.draft.edits.flatMap((e,i)=>e.basis==='inferred'?[i]:[]) : []
     const confirmed = request.confirmed
     check(Array.isArray(confirmed) && confirmed.length===required.length &&
       required.every(i=>confirmed.includes(i)),'E_CONFIRM')
-    if (archiveVersion(action.kind)===6 || (edit.kind==='author' && edit.draft.definitions)) this.store.prepareUpgrade()
+    if(action.kind==='repair')this.store.prepareUpgrade(3)
+    else if (archiveVersion(action.kind)===6 || (edit.kind==='author' && edit.draft.definitions)) this.store.prepareUpgrade()
     const view = this.store.transaction(() => {
       this.apply(review.change, id, new Date().toISOString(), review.digest)
       return this.read({ world, branch:action.kind==='fork'?forkBranch(id):branch })
@@ -339,8 +356,8 @@ export class Worlds {
         .get(world, first.rev)!.source)).seed)
       const source = this.db.prepare('SELECT source_id FROM lineage WHERE world_id=?').get(world)!.source_id
       const stored = this.db.prepare("SELECT spec FROM world_model WHERE world_id=? AND id='m1'").get(world)!
-      const format = seed.origin ? 6 : history.reduce((version,r)=>Math.max(version,r.action.kind==='author' && r.action.draft.definitions?6:archiveVersion(r.action.kind)),2)
-      const data = { format, ...(format===6?{replayVersion}:{}), version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
+      const format = history.reduce((version,r)=>Math.max(version,r.action.kind==='author' && r.action.draft.definitions?6:archiveVersion(r.action.kind)),seed.origin?6:2)
+      const data = { format, ...(format>=6?{replayVersion}:{}), version:templateFor(seed.template).version, source, model: JSON.parse(String(stored.spec)), seed, heads: this.heads(world), history }
       const archive = json({ data, sha256: hash(data) })
       check(history.length <= 1000 && Buffer.byteLength(archive) <= archiveLimit, 'E_SIZE')
       return archive
@@ -356,7 +373,7 @@ export class Worlds {
       check(data && typeof data === 'object' && hash(data) === sha256)
       const legacy = 'format' in data && data.format === 1
       const keys = ['format','source','model','seed','heads','history']
-      if('format' in data && data.format===6){
+      if('format' in data && (data.format===6 || data.format===7)){
         keys.push('replayVersion')
         check('replayVersion' in data && data.replayVersion===replayVersion)
       }
@@ -364,13 +381,13 @@ export class Worlds {
       const seed = legacy ? parse.storedSeed(d.seed) : parse.seed(d.seed)
       const template = templateFor(seed.template)
       const format=d.format
-      check(typeof format==='number' && Number.isInteger(format) && format>=1 && format<=6)
-      check(!seed.origin || format===6)
+      check(typeof format==='number' && Number.isInteger(format) && format>=1 && format<=7)
+      check(!seed.origin || format>=6)
       check(legacy ? seed.template === 'time-market' : d.version === template.version)
       check(hash(d.model) === hash(template.model))
       const history = d.history
       check(Array.isArray(history) && history.length && history.length <= 1000)
-      if (format===6) this.store.prepareUpgrade()
+      if (format>=6) this.store.prepareUpgrade(format===7?3:2)
       return this.store.transaction(() => {
         const world = uuid()
         for (const [i, raw] of history.entries()) {
@@ -382,7 +399,7 @@ export class Worlds {
               parse.fields(r.action, ['kind']).kind === 'create')
             this.initialize(world, parse.id(d.source), seed, rev, r.at)
           } else {
-            if(format===6 && r.parent===null){
+            if(format>=6 && r.parent===null){
               const a=parse.storedAction(r.action)
               check(a.kind==='fork' && r.branch===forkBranch(rev))
               const source=this.db.prepare('SELECT branch_id FROM proposal WHERE world_id=? AND id=?').get(world,a.source)
@@ -390,7 +407,7 @@ export class Worlds {
               continue
             }
             const change = parse.change({ world, branch: r.branch, rev: r.parent, action: legacy ? parse.storedAction(r.action) : r.action })
-            check(change.action.kind!=='fork' && (format===6 || change.action.kind!=='author'||!change.action.draft.definitions))
+            check(change.action.kind!=='fork' && (format>=6 || change.action.kind!=='author'||!change.action.draft.definitions))
             check(archiveVersion(change.action.kind)<=Math.max(2,format))
             check(this.apply(change, rev, r.at) === r.tick)
           }

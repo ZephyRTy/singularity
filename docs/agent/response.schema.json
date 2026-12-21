@@ -70,6 +70,13 @@
         }
       }
     },
+    "ideaHints": {
+      "type":"array","maxItems":12,"items":{
+        "type":"object","additionalProperties":false,"required":["kind","quote","messageId"],
+        "properties":{"kind":{"enum":["note","rule"]},"messageId":{"enum":["source","manuscript"]},
+          "quote":{"type":"string","minLength":2,"maxLength":1024}}
+      }
+    },
     "answer": {
       "type": "object", "additionalProperties": false, "required": ["kind","text","recordIds"],
       "properties": {
@@ -127,6 +134,52 @@
         "assumptions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/text" } }
       }
     },
+    "creation": {
+      "type":"object","additionalProperties":false,"required":["kind","text","groups"],
+      "properties":{
+        "kind":{"const":"creation"},"text":{"$ref":"#/definitions/text"},
+        "groups":{"type":"array","minItems":1,"maxItems":64,"items":{
+          "type":"object","additionalProperties":false,"required":["group","edits"],
+          "properties":{
+            "group":{"type":"string","minLength":1,"maxLength":48},
+            "definitions":{"anyOf":[{"$ref":"#/definitions/definitionsList"},{"type":"array","maxItems":0}]},
+            "edits":{"type":"array","minItems":1,"maxItems":64,"items":{
+              "allOf":[{"$ref":"#/definitions/edit"},{"properties":{
+                "evidence":{"items":{"properties":{"messageId":{"const":"manuscript"}}}}
+              }}]
+            }},
+            "assumptions":{"type":"array","maxItems":32,"items":{
+              "type":"object","additionalProperties":false,"required":["text","editIndexes"],
+              "properties":{"text":{"$ref":"#/definitions/text"},
+                "editIndexes":{"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,
+                  "items":{"type":"integer","minimum":0,"maximum":63}}}
+            }}
+          }
+        }}
+      }
+    },
+    "amend": {
+      "type":"object","additionalProperties":false,"required":["kind","text","changes"],
+      "properties":{
+        "kind":{"const":"amend"},"text":{"$ref":"#/definitions/text"},
+        "changes":{"type":"array","minItems":1,"maxItems":64,"items":{"oneOf":[
+          {"type":"object","additionalProperties":false,"required":["op","item"],"properties":{
+            "op":{"const":"drop"},"item":{"$ref":"#/definitions/id"}}},
+          {"type":"object","additionalProperties":false,"required":["op","item","edit"],"properties":{
+            "op":{"const":"replace"},"item":{"$ref":"#/definitions/id"},"edit":{"$ref":"#/definitions/edit"}}},
+          {"type":"object","additionalProperties":false,"required":["op","group"],"properties":{
+            "op":{"const":"add"},"group":{
+              "type":"object","additionalProperties":false,"required":["group","edits"],
+              "properties":{
+                "group":{"$ref":"#/definitions/creation/properties/groups/items/properties/group"},
+                "definitions":{"$ref":"#/definitions/creation/properties/groups/items/properties/definitions"},
+                "edits":{"$ref":"#/definitions/draft/properties/edits"},
+                "assumptions":{"$ref":"#/definitions/creation/properties/groups/items/properties/assumptions"}
+              }
+            }}}
+        ]}}
+      }
+    },
     "simulation": {
       "type": "object", "additionalProperties": false, "required": ["kind","mode","ticks","actors"],
       "properties": {
@@ -143,6 +196,7 @@
       "oneOf": [
         { "$ref": "#/definitions/tool" },
         { "$ref": "#/definitions/answer" },
+        { "$ref": "#/definitions/creation" },
         { "$ref": "#/definitions/form" },
         {
           "type":"object","additionalProperties":false,"required":["kind","title","tick"],

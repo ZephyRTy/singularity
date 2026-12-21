@@ -1,14 +1,18 @@
+import { ConversationReview,useReview } from './review'
+import { DuplicateReview } from './repair'
+import { ideasFor,ruleDraft,ruleHeading,type Idea } from '../../../packages/application/src/creation/ideas'
+import { HistoryPanel } from './history'
 import { ViewTabs, Ruler, Subview, lineage, type ViewKey } from './observatory'
 import { Composer, Conversation, useConversation } from './agent'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { Action, Change, Slice, Branch, FormSuggestion, Proposal, RuntimeInfo, WorldView } from '@singularity/contracts'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import type { Action, BoundDraft, Change, Slice, Branch, FormSuggestion, IdentityChoices, Proposal, RuntimeInfo, SourceRef, WorldView } from '@singularity/contracts'
 import { inputs, templates, intents, localForms, templateFor } from '../../../packages/templates/src'
 import { Graph, Changes, EventLog, describe, displayValue, orderedNodes } from './projection'
 import { WorldSwitcher, SplitHandle, ToolbarControls } from './chrome'
 import { DraftEditor, DraftReview, newDraft, withEvidence } from './author'
 import './worlds.css'
 import {viewTemplate} from '../../../packages/templates/src'
-import {Lifetime, TimeBar, TimeFields, timeTools, timelineAction, DefinitionList, branchTitle, dateLabel} from './timeline'
+import {Lifetime, TimeFields, timeTools, timelineAction, DefinitionList, branchTitle, dateLabel} from './timeline'
 
 const api = window.singularity.worlds
 
@@ -29,6 +33,9 @@ export async function resume(worlds: Awaited<ReturnType<typeof api.list>>) {
 function diagnostic(error: unknown) {
   const code = String(error).match(/\bE_[A-Z_]+\b/)?.[0] ?? 'E_STORAGE'
   const messages: Record<string, string> = {
+    E_IDENTITY:'请选择复用已有对象或同名另建。',
+    E_REPAIR_BLOCKED:'存在无法安全迁移的记录，仅可查看报告。',
+    E_SOURCE:'手稿引用已失效，请重新选择原回复。',
     E_REF:'找不到引用的条目，请检查所选分支是否包含相关实体和纪事。',
     E_TIME_RANGE:'请核对时间范围。推进需晚于末端，修改已有事件不能越过本稿末端。',
     E_TIME_ORDER:'时间参照形成循环，请另选参照。',
@@ -243,7 +250,9 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
     timeline:{...current.timeline!,entries:[]}}:additions?{...current,timeline:{...current.timeline!,definitions:[...current.timeline!.definitions,...additions]}}:current
   const t = viewTemplate(view)
   const past=view.tick!==view.timeline!.clock
-  const [input, setInput] = useState(newDraft)
+  const [input, setInput] = useState<BoundDraft>(newDraft)
+  const [choices,setChoices]=useState<IdentityChoices>({})
+  const [editingRef,setEditingRef]=useState<SourceRef>()
   const [recovery,setRecovery]=useState<Change|null>(null)
   useEffect(()=>{
     let live=true
@@ -251,13 +260,26 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
     return ()=>{live=false}
   },[initial.world])
   const [confirmed, setConfirmed] = useState<number[]>([])
+  const [pendingOnly,setPendingOnly]=useState(false)
+  const sheet=useRef<HTMLDivElement>(null)
   const [draftBranch, setDraftBranch] = useState<Branch>(initial.branch!=='canon'||initial.heads.trial ? initial.branch : 'trial')
   const [note,setNote]=useState<{title:string,text:string,tick:number|null}>()
+  const [idea,setIdea]=useState<Idea>()
   const [mode, setMode] = useState('compose')
   const [suggestion,setSuggestion]=useState<FormSuggestion>()
-  const chat=useConversation(view,composeText)
   const [manuscript,setManuscript]=useState<string>()
   const writing=mode==='compose' && manuscript!==undefined
+  const inline=useReview(current,(result,at)=>{
+    display(result,true)
+    if(at<result.tick)void run(async()=>{
+      const {world,branch,rev}=result
+      display({...result,...await api.readAt({world,branch,rev,at})},true)
+    })
+  },!lens && !review && mode==='compose' && !writing && !input.text && !input.draft.edits.length)
+  const chat=useConversation(view,inline,composeText)
+  const overlay=inline.card?.proposal
+  const extra=inline.card?.action?.draft.definitions
+  const graphView=extra?{...view,timeline:{...view.timeline!,definitions:[...view.timeline!.definitions,...extra]}}:view
   const time = (tick:number) => dateLabel(view,tick)
   const [working, setBusy] = useState(false)
   const busy=working || chat.pending
@@ -289,16 +311,19 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
       setError('请先处理未提交的建档草稿。')
       return
     }
+    if(key!=='compose')inline.park()
     setDraftBranch(key in timeTools || past || view.branch!=='canon' || view.heads.trial?view.branch:'trial')
     setError('')
     setLastMode(undefined)
     setNote(undefined)
+    setIdea(undefined)
     setSuggestion(form)
     setMode(key)
     editor.current?.scrollTo(0,0)
   }
   function editOnCanvas(from?:string,to?:string,key?:string) {
     if (busy || review || !atHead) return
+    inline.park()
     setLastMode(undefined)
     setError('')
     if (!from && t.authoring) {
@@ -322,8 +347,21 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
   const version = (rev: string) => 'r' + view.history.findIndex(r => r.rev === rev)
   const next = review?.proposal.next
 
-  const needsConfirmation = action?.kind==='author' &&
-    action.draft.edits.some((edit,i)=>edit.basis==='inferred' && !confirmed.includes(i))
+  // Confirmation IDs are positions in the original draft, even when rows are grouped or filtered.
+  const inferred=action?.kind==='author' ? action.draft.edits.flatMap((edit,i)=>edit.basis==='inferred'?[i]:[]) : []
+  const remaining=inferred.filter(i=>!confirmed.includes(i))
+  function locatePending(){
+    const box=sheet.current?.querySelector<HTMLInputElement>('input[data-inference]:not(:checked)')
+    box?.focus({preventScroll:true})
+    box?.scrollIntoView({block:'center'})
+  }
+  useLayoutEffect(()=>{
+    if(action?.kind==='author')sheet.current?.scrollIntoView({block:'start'})
+  },[action,pendingOnly])
+  // In the filtered list a checked row is removed. Keep keyboard focus in the review.
+  useLayoutEffect(()=>{
+    if(pendingOnly && document.activeElement===document.body)locatePending()
+  },[pendingOnly,confirmed])
   const locked = busy || !!review || !!lens
   const hasDraft=!!input.draft.edits.length || !!input.text || !!input.draft.definitions?.length
   const editableReview=(action?.kind==='author' && mode==='author') || (action?.kind==='manuscript' && writing)
@@ -354,14 +392,15 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
       chat.newTopic()
     })
   }
-  function display(result: WorldView) {
+  function display(result: WorldView,approved=false,completed?:Idea) {
     remember(result)
     setView(result)
     showArchive(false)
     setSelected(undefined)
     setInput(newDraft())
     setManuscript(undefined)
-    chat.reset(true)
+    chat.reset(true,!approved,completed)
+    setIdea(undefined)
     setDraftBranch(result.branch!=='canon'||result.heads.trial||result.tick!==result.timeline!.clock ? result.branch : 'trial')
     setReview(undefined)
     setMode('compose')
@@ -386,6 +425,8 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
     })
   }
   function useAsSource(text:string) {
+    inline.park()
+    setIdea(undefined)
     setManuscript(undefined)
     chat.fill(text,'extract')
     setMode('compose')
@@ -410,13 +451,19 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
     propose(action,target)
   }
   function propose(action:Action,target:Branch,source?:string) {
+    inline.park()
     void run(async () => {
-      const proposal = await api.preview({ world:view.world, branch:target, rev:view.rev, action })
+      const change={world:view.world,branch:target,rev:view.rev,action}
+      const result=mode==='author' && input.draftId ?
+        await window.singularity.agent.previewDraft({draftId:input.draftId,choices,change}):
+        {action,proposal:await api.preview(change)}
+      const {proposal}=result
       setConfirmed([])
+      setPendingOnly(false)
       showArchive(false)
       choose('graph')
       setRecovery(null)
-      setReview({target,action,proposal:source?{...proposal,impact:[source,...proposal.impact??[]]}:proposal})
+      setReview({target,action:result.action,proposal:source?{...proposal,impact:[source,...proposal.impact??[]]}:proposal})
     })
   }
 
@@ -454,8 +501,15 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
         </div>:<><div className="manuscript-feed" key={view.rev+(review?'preview':'edit')}>
           <div className="manuscript-folio">
             <span className="mono">{time(view.tick)} · {branchTitle(view,view.branch)} {version(view.rev)}</span>
-            {history.length>1 ? <button className="folio-archive-toggle" aria-expanded={archive} onClick={()=>showArchive(!archive)}>
-              {archive?'收起已归档手稿 ▴':'已归档 '+(history.length-1)+' 篇 ▾'}</button> : <span>本地保存</span>}
+            <div className="folio-meta-actions">
+              <HistoryPanel key={view.world+view.branch} scope={{world:view.world,branch:view.branch}}
+                blocked={busy||chat.loading} onClear={()=>chat.reset(true)}
+                onReuse={atHead && !locked && !writing && mode==='compose' && !chat.text ?
+                  text=>{chat.newTopic();chat.fill(text,'auto')}:undefined}/>
+              <span className="folio-dot" aria-hidden="true">·</span>
+              {history.length>1 ? <button className="folio-archive-toggle" aria-expanded={archive} onClick={()=>showArchive(!archive)}>
+                {archive?'收起已归档手稿 ▴':'已归档 '+(history.length-1)+' 篇 ▾'}</button> : <span>本地保存</span>}
+            </div>
           </div>
           {archive && <div className="folio-history">{history.slice(1).map(r=>
             <button key={r.rev} className="proposal-committed-summary" disabled={locked} onClick={()=>go(view.branch,r.rev)}>
@@ -468,6 +522,9 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
             <p className="turn-narrative manuscript-text">{latest.action.kind==='author'||latest.action.kind==='note'?latest.action.text||describe(t,latest.action):savedManuscript ?? (past && !view.nodes.length?'这一刻尚无记载。':t.summary)}</p>
             {savedManuscript && atHead && !locked && manuscript===undefined && !chat.text && !input.draft.edits.length &&
               <button className="btn-ms btn-ms-ghost" onClick={()=>useAsSource(savedManuscript)}>用作整理原文</button>}
+            {savedManuscript && !savedManuscript.startsWith(ruleHeading) && atHead && !locked && !writing && !past &&
+              mode==='compose' && !!ideasFor(savedManuscript,'已存手稿').length &&
+              <button className="btn-ms btn-ms-ghost" onClick={()=>chat.inspectManuscript(savedManuscript)}>查看纪事与规则建议</button>}
             {!review && latest.action.kind!=='create' && <details className="folio-entry">
               <summary className="proposal-committed-summary">
                 <span className="flex-row"><span className="badge badge-ms-canon">已落墨</span>{describe(t,latest.action)}</span>
@@ -487,10 +544,54 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
           </article>
           {atHead && !review && mode==='compose' && !writing &&
             <Conversation record={n=>{openForm('note');setNote(n)}} view={view} chat={chat} openForm={form=>openForm(form.key,form)} canEdit={!input.draft.edits.length && !input.text}
-              write={text=>{setManuscript(text);editor.current?.scrollTo(0,0)}}
-              ready={draft=>{setInput(draft);setMode('author');setLastMode('compose');editor.current?.scrollTo(0,0)}}/>}
+              write={(text,ref)=>{inline.park();setEditingRef(ref);setManuscript(text);editor.current?.scrollTo(0,0)}}
+              ready={draft=>{inline.park();setChoices({});setInput(draft);setMode('author');setLastMode('compose');editor.current?.scrollTo(0,0)}}/>}
+          {atHead && !review && mode==='compose' && !writing &&
+            <ConversationReview controller={inline} view={current} disabled={busy} onPark={chat.newTopic}/>}
+          {atHead && history.length<=1 && !review && mode==='compose' && !writing && !hasDraft && !chat.turns.length && !inline.card && !archive && <div className="folio-starter" aria-label="创作灵感提示">
+            <span className="folio-starter-label">可以这样开始</span>
+            <div className="folio-starter-chips">
+              {(view.template==='time-market'
+                ? ['苏有 30 日寿命，是钟表行会的成员。', '设计一个国家', '让林向钟表行会支付 7 日']
+                : view.template==='empty-world'
+                  ? ['海国定都雾港，雾港靠潮汐贸易维生。', '记下帝国灭亡的纪事']
+                  : ['补充一条新的角色设定或关系', '为当前世界撰写一段背景手稿']).map(sample =>
+                <button type="button" key={sample} className="quick-prompt-chip" onClick={()=>chat.fill(sample,'auto')}>{sample}</button>
+              )}
+            </div>
+          </div>}
+          {atHead && !review && mode==='compose' && !writing && !hasDraft && <>
+            {!!chat.ideas.length && <section className="conversation-review" aria-label="纪事与规则建议">
+              <header className="cr-header">
+                <div className="cr-header-main"><strong>可另行整理</strong><span className="badge badge-ms-neutral mono">{chat.ideas.length} 项</span></div>
+                <span className="text-muted-ms" style={{fontSize:11.5}}>独立纪事与规则建议</span>
+              </header>
+              <div className="cr-body">
+                {inline.card && <div className="cr-callout is-warn">请先确认或舍弃对话提案，再单独处理以下建议。</div>}
+                {chat.ideas.map((item,i)=><section key={i} style={{display:'grid',gap:8}}>
+                  <div className="source-quote">{item.origin} · {item.quote}</div>
+                  <div className="model-note">{item.kind==='note'?'日期待定，不推算具体时刻。':'仅保存文字草案，不参与结算。'}</div>
+                  <div className="model-actions">
+                    <button type="button" className="btn-ms btn-ms-ghost" disabled={busy || !!inline.card} onClick={()=>{
+                      if(item.kind==='note'){
+                        openForm('note')
+                        setNote({title:item.quote.slice(0,48),text:item.quote,tick:null})
+                      }else{
+                        setEditingRef(undefined)
+                        setDraftBranch(view.branch)
+                        setManuscript(ruleDraft(item))
+                      }
+                      setIdea(item)
+                    }}>{item.kind==='note'?'拟定待定纪事':'起草规则'}</button>
+                    <button type="button" className="usage-link" disabled={busy} onClick={()=>chat.dismissIdea(item)}>忽略</button>
+                  </div>
+                </section>)}
+              </div>
+            </section>}
+            {!past && !inline.card && <DuplicateReview key={view.branch+view.rev} view={current} disabled={busy} propose={propose}/>}
+          </>}
           {!atHead && mode!=='fork' && !review ? <button className="btn-ms btn-ms-primary" onClick={() => go(view.branch)}>返回分支最新版本</button>
-          : review && next ? <div className="proposal-sheet status-pending">
+          : review && next ? <div ref={sheet} className="proposal-sheet status-pending">
             <div className="proposal-header">
               <div className="flex-row"><span className="status-dot trial"/><strong className="proposal-title">{describe(t,review.action)} · {review.action.kind==='fork'?review.action.name:branchTitle(view,review.target)} · {time(review.action.kind==='date'?review.action.tick:review.action.kind==='note' && review.action.when.kind==='exact'?review.action.when.tick:review.proposal.tick)}</strong></div>
               <span className="badge badge-ms-trial">待定稿</span>
@@ -503,44 +604,60 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
               <p>{review.action.text}</p></div>}
             {review.action.kind==='calendar' && <p>起点显示为 {review.action.calendar.name} {review.action.calendar.anchor} {review.action.calendar.unit}，每单位 {review.action.calendar.span} 刻。</p>}
             {review.action.kind==='define' && <DefinitionList items={review.action.definitions}/>}
-            {review.proposal.impact?.map((line,i)=><div className="source-quote" key={i}>{line}</div>)}
             {action?.kind==='author' &&
-              <DraftReview view={current} input={action} confirmed={confirmed} onConfirm={setConfirmed}/>}
-            {review.action.kind==='manuscript' ? <>
+              <DraftReview view={current} input={action} confirmed={confirmed} inferred={pendingOnly?remaining:inferred} pendingOnly={pendingOnly}
+                onConfirm={list=>{
+                  setConfirmed(list)
+                  if(pendingOnly && list.length===inferred.length)setPendingOnly(false)
+                }}/>}
+            {!pendingOnly && review.proposal.impact?.map((line,i)=><div className="source-quote" key={i}>{line}</div>)}
+            {pendingOnly ? null : review.action.kind==='manuscript' ? <>
               <p className="turn-narrative author-source">{review.action.text}</p>
               <p className="text-muted-ms">仅保存手稿，不改变图谱和世界时间。</p>
             </> : action?.kind==='author' ? <details className="evidence-fold">
               <summary>查看图谱差异 <span>展开 ▾</span></summary>
               <Changes view={{...view,...review.proposal.before}} review={review.proposal}/>
             </details> : <Changes view={{...view,...review.proposal.before}} review={review.proposal}/>}
-            <div className="proposal-actions">
-              <button disabled={busy || needsConfirmation} className="btn-ms btn-ms-primary"
-                onClick={() => run(async () => {
-                  const result=await api.accept({id:review.proposal.id,confirmed})
-                  display(result)
-                  if(review.action.kind==='date' && review.action.tick<result.tick){
-                    const {world,branch,rev}=result
-                    const slice=await api.readAt({world,branch,rev,at:review.action.tick})
-                    display({...result,...slice})
-                  }
-                })}>
-                确认落墨至{review.action.kind==='fork'?review.action.name:branchTitle(view,review.target)}</button>
-              <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
-                await api.reject(review.proposal.id)
-                setReview(undefined)
-              })}>{editableReview?'返回修改':'舍弃'}</button>
-              {editableReview && <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
-                await api.reject(review.proposal.id)
-                if (review.action.kind==='manuscript') setManuscript(undefined)
-                else setInput(newDraft())
-                setLastMode(undefined)
-                setReview(undefined)
-              })}>舍弃</button>}
-            </div>
           </div> : null}
-          {review && error && <div className="proposal-diagnostic" role="alert">{error}</div>}
         </div>
-        {(atHead||mode==='fork') && !review && <form ref={editor} className="manuscript-composer local-action" key={view.rev + view.branch}
+        {review && next && <footer className="review-footer" aria-label="定稿操作">
+          {error && <div className="proposal-diagnostic" role="alert">{error}</div>}
+          {inferred.length>0 && <div className="review-progress">
+            <span role="status">{remaining.length
+              ?'待确认 '+remaining.length+' / '+inferred.length
+              :'已确认全部 '+inferred.length+' 项推断'}</span>
+            {remaining.length>0 && <>
+              <button className="review-filter" aria-pressed={pendingOnly}
+                onClick={()=>setPendingOnly(!pendingOnly)}>只看待确认</button>
+              <button className="review-locate" onClick={locatePending}>定位待确认</button>
+            </>}
+          </div>}
+          <div className="proposal-actions">
+            <button disabled={busy || remaining.length>0} className="btn-ms btn-ms-primary"
+              onClick={() => run(async () => {
+                const result=await api.accept({id:review.proposal.id,confirmed})
+                display(result,false,review.action.kind==='note' || review.action.kind==='manuscript'?idea:undefined)
+                if(review.action.kind==='date' && review.action.tick<result.tick){
+                  const {world,branch,rev}=result
+                  const slice=await api.readAt({world,branch,rev,at:review.action.tick})
+                  display({...result,...slice})
+                }
+              })}>
+              确认落墨至{review.action.kind==='fork'?review.action.name:branchTitle(view,review.target)}</button>
+            <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
+              await api.reject(review.proposal.id)
+              setReview(undefined)
+            })}>{editableReview?'返回修改':'舍弃'}</button>
+            {editableReview && <button disabled={busy} className="btn-ms btn-ms-ghost" onClick={() => run(async () => {
+              await api.reject(review.proposal.id)
+              if (review.action.kind==='manuscript') {setManuscript(undefined);setIdea(undefined)}
+              else setInput(newDraft())
+              setLastMode(undefined)
+              setReview(undefined)
+            })}>舍弃</button>}
+          </div>
+        </footer>}
+        {(atHead||mode==='fork') && !review && <form ref={editor} className={'manuscript-composer local-action'+(mode==='author'?' draft-form':'')} key={view.rev + view.branch}
           onKeyDown={e=>{
             if(e.key==='Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !busy) {
               e.preventDefault()
@@ -560,18 +677,22 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
               <strong>{localForms(view).find(f=>f.key===mode)?.label}</strong>
             </div>}
             {writing && <div className="author-editor">
-              <label>AI 创作手稿<textarea rows={6} required maxLength={8192} value={manuscript}
+              <label>{idea?.kind==='rule'?'规则草案（仅文字）':'AI 创作手稿'}<textarea rows={6} required maxLength={8192} value={manuscript}
                 onChange={e=>setManuscript(e.target.value)}/></label>
-              <div className="model-note">保存手稿不改图谱。提取实体需另行发送。</div>
+              <div className="model-note">保存手稿不改图谱。修改后将按新版本拆解。</div>
               <div className="model-actions">
                 <button type="button" className="btn-ms btn-ms-ghost" disabled={!manuscript.trim() || !!input.draft.edits.length || !!chat.text}
                   title={chat.text?'输入框中有未发送的内容':''}
-                  onClick={()=>useAsSource(manuscript)}>用作整理原文</button>
-                <button type="button" className="btn-ms btn-ms-ghost" onClick={()=>setManuscript(undefined)}>舍弃并返回</button>
+                  onClick={()=>editingRef?void run(async()=>{
+                    const ref=await window.singularity.agent.editSource({...chat.queryFor(editingRef),text:manuscript})
+                    setManuscript(undefined)
+                    await chat.send(ref)
+                  }):useAsSource(manuscript)}>{editingRef?'拆解此版实体':'用作整理原文'}</button>
+                <button type="button" className="btn-ms btn-ms-ghost" onClick={()=>{setIdea(undefined);setManuscript(undefined)}}>舍弃并返回</button>
               </div>
             </div>}
-            {mode==='author' && lastMode==='compose' && <span className="text-muted-ms" role="status">已整理 {input.draft.edits.length} 条设定，请核对原文和推断。</span>}
-            {mode==='author' && <DraftEditor view={view} input={input} change={setInput}/>}
+            {mode==='author' && lastMode==='compose' && input.draft.edits.length>0 && <span className="text-muted-ms" role="status">已整理 {input.draft.edits.length} 条设定，请核对原文和推断。</span>}
+            {mode==='author' && <DraftEditor view={view} input={input} change={setInput} choices={choices} chooseIdentity={setChoices}/>}
             <div className="local-fields">
               {mode in timeTools?<TimeFields seed={note} key={mode} view={view} mode={mode}/>:
               mode!=='author' && !writing && <ActionFields key={mode} view={view} mode={mode} suggestion={suggestion?.key===mode?suggestion:undefined}/>}
@@ -598,14 +719,13 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
       <SplitHandle/>
       <section className="observatory-pane ob-scope">
         <div className="observatory-body">
-          {active==='graph' ? <Graph key={view.rev} view={view} preview={review?.proposal} selected={drawer ? selected : undefined}
-            drawer={drawer} inspect={lens?()=>{}:inspect} edit={locked || !atHead ? undefined : editOnCanvas}/>
+          {active==='graph' ? <Graph key={view.rev} view={graphView} preview={review?.proposal??overlay} selected={drawer ? selected : undefined}
+            drawer={drawer} inspect={lens?()=>{}:inspect} edit={locked || !!overlay || !atHead ? undefined : editOnCanvas}/>
             : <Subview adopt={atHead && view.branch==='canon' && !past && !locked && !writing && !hasDraft?
-                (a,source)=>propose(a,'canon',source):undefined} seek={seek} active={active} view={view} preview={review?.proposal} inspect={inspect}/>}
-          {drawer && !lens && <EventLog view={view} preview={review?.proposal} selected={selected} close={() => setDrawer(false)}/>}
+                (a,source)=>propose(a,'canon',source):undefined} seek={seek} active={active} view={graphView} preview={review?.proposal??overlay} inspect={inspect}/>}
+          {drawer && !lens && <EventLog view={graphView} preview={review?.proposal??overlay} selected={selected} close={() => setDrawer(false)}/>}
         </div>
-        {!lens && <><TimeBar view={current} seek={seek} locked={locked || writing || hasDraft} canEdit={atHead} open={openForm}/>
-        <Ruler view={view} locked={locked||writing||hasDraft} go={go}/></>}
+        {!lens && <Ruler view={view} timeSource={current} seek={seek} canEdit={atHead} open={openForm} locked={locked || writing || hasDraft} go={go}/>}
       </section>
     </main>
     <dialog className="sg-dialog ob-scope" ref={dialog} aria-label="世界库与归档">

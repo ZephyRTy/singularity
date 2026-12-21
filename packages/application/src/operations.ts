@@ -1,4 +1,5 @@
 import { authorChanges } from './author'
+import { planRepair } from './creation/repair'
 import type { BaseAction as Action, Projection, Seed, WorldEvent } from '../../contracts/src'
 import type { Row } from '../../storage/src/database'
 import { intents, type Template } from '../../templates/src'
@@ -49,7 +50,7 @@ function close(row:Row,tick:number):Row {
     {kind:'tombstone',record_id:row.record_id,type_key:row.type_key,valid_from:tick}
 }
 
-function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'}>, id:string, tick:number): Row[] {
+function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'|'repair'}>, id:string, tick:number): Row[] {
   // The revision retains the prose. It introduces no facts or events.
   if (action.kind === 'manuscript') return []
   if (action.kind === 'author') return authorChanges(t,rows,action,id,tick)
@@ -100,8 +101,13 @@ function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'}>, id:
 
 export function calculate(t:Template, rows:Row[], action:Action, id:string, base:number) {
   let changes:Row[]
+  let impact:string[]|undefined
   const tick = action.kind === 'act' ? base + 1 : base
-  if (action.kind === 'act') {
+  if(action.kind==='repair'){
+    const result=planRepair(t,rows,action).resolve(action.winners,id,tick)
+    changes=[...result.end.map(r=>close(r,tick)),...result.insert]
+    impact=result.impact
+  }else if (action.kind === 'act') {
     check(intents(t).some(([key]) => key === action.action),'E_ACCESS')
     const event = t.model.eventTypes[t.model.actions[action.action]!.emit]!
     fields(action.args,[...Object.keys(event.roles), ...Object.keys(event.fields)])
@@ -120,5 +126,5 @@ export function calculate(t:Template, rows:Row[], action:Action, id:string, base
     else merged.set(r.record_id,r)
   }
   const next:Projection = project(t.model,[...merged.values()])
-  return {changes,next,tick,events:eventsOf(changes)}
+  return {changes,next,tick,events:eventsOf(changes),impact}
 }

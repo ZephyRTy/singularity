@@ -1,4 +1,4 @@
-import Ajv from 'ajv'
+import Ajv, {type ErrorObject} from 'ajv'
 import schema from '../../../docs/agent/response.schema.json'
 import type { AuthorDraft } from '../../contracts/src'
 import { inputs, templateFor } from '../../templates/src'
@@ -86,9 +86,50 @@ function record<T>(input: unknown, parse: (value:unknown) => T): Record<string,T
   return Object.fromEntries(Object.entries(dictionary(input)).map(([k,v]) => [k,parse(v)]))
 }
 
+type CandidateGroup = {
+  group:string, definitions?:Definition[], edits:AuthorDraft['edits'],
+  assumptions?:{text:string,editIndexes:number[]}[]
+}
+export const validCreation = new Ajv({strictTypes:false,ownProperties:true}).compile<{
+  kind:'creation',text:string,groups:CandidateGroup[]
+}>({...schema,$ref:'#/definitions/creation'})
+
+export const validHints = new Ajv({strictTypes:false,ownProperties:true}).compile<import('../../contracts/src').IdeaHint[]>({
+  ...schema,$ref:'#/definitions/ideaHints'
+})
+export type Amendment = {kind:'amend',text:string,changes:(
+  | {op:'drop',item:string}
+  | {op:'replace',item:string,edit:AuthorDraft['edits'][number]}
+  | {op:'add',group:CandidateGroup}
+)[]}
+export const validAmend = new Ajv({strictTypes:false,ownProperties:true}).compile<Amendment>({
+  ...schema,$ref:'#/definitions/amend'
+})
+
 const validDraft = new Ajv({strictTypes:false,ownProperties:true}).compile<AuthorDraft>({
   ...schema, $ref:'#/definitions/draft'
 })
+
+// Expose only a known section and a 1-based position. Ajv messages and
+// additional property names can contain arbitrary model output.
+export class DraftFormatError extends Error {
+  readonly code:string
+  constructor(issue?:ErrorObject) {
+    super('E_DRAFT')
+    const [,section,index,field]=(issue?.instancePath??'').split('/')
+    const key=section || issue?.params.missingProperty
+    const position=index && /^\d{1,2}$/.test(index)?':'+(Number(index)+1):''
+    if(key==='definitions')this.code='E_DRAFT_DEFINITION'+position
+    else if(key==='assumptions')this.code='E_DRAFT_ASSUMPTIONS'
+    else if(key!=='edits')this.code='E_DRAFT'
+    else if(!position)this.code=issue?.keyword==='maxItems'?'E_DRAFT_LIMIT':'E_DRAFT_EDITS'
+    else {
+      const part=field || issue?.params.missingProperty
+      const area=part==='evidence'?'EVIDENCE':part==='command'?'COMMAND':part==='basis'?'BASIS':'EDIT'
+      this.code='E_DRAFT_'+area+position
+    }
+  }
+}
 
 function edge(input:unknown) {
   const e = fields(input,['from','key','to'])
@@ -130,6 +171,11 @@ function definitions(input:unknown) {
 function action(input: unknown, nested=false): Action {
   const v = dictionary(input)
   if (!nested) switch(v.kind){
+    case 'repair': {
+      fields(v,['kind','from','to','winners'])
+      check(Array.isArray(v.winners) && v.winners.length<=256 && new Set(v.winners).size===v.winners.length)
+      return {kind:'repair',from:label(v.from),to:label(v.to),winners:v.winners.map(label)}
+    }
     case 'note': {
       fields(v,['kind','title','text','when','end'])
       check(typeof v.text==='string' && v.text.length<=8192)
@@ -182,7 +228,7 @@ function action(input: unknown, nested=false): Action {
       fields(v,['kind','text','draft'])
       const text = v.text
       check(typeof text === 'string' && text.trim() && text.length <= 8192,'E_EVIDENCE')
-      check(validDraft(v.draft),'E_DRAFT')
+      if(!validDraft(v.draft))throw new DraftFormatError(validDraft.errors?.[0])
       if (v.draft.definitions) definitions(v.draft.definitions)
       for (const edit of v.draft.edits) {
         if (edit.command.op === 'create') label(edit.command.name)

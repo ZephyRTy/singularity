@@ -4,8 +4,10 @@ import { open, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { Worlds, archiveLimit } from '../../../packages/application/src/worlds'
-import { id } from '../../../packages/application/src/input'
+import { DraftFormatError, id } from '../../../packages/application/src/input'
+import { Journal } from '../../../packages/storage/src/journal'
 import { Store } from '../../../packages/storage/src/database'
+import { CreationStore } from '../../../packages/storage/src/creation'
 import type { WorldAPI } from '@singularity/contracts'
 import { authorizeQuery } from './policy'
 
@@ -17,6 +19,7 @@ export function bindWorlds(win: BrowserWindow) {
   app.once('will-quit', () => store.close())
 
   const api: WorldAPI = {
+    inspectRepair: async input=>worlds.inspectRepair(input),
     list: async () => worlds.list(),
     create: async seed => worlds.create(seed),
     read: async point => worlds.read(point),
@@ -59,7 +62,11 @@ export function bindWorlds(win: BrowserWindow) {
       }
     }
   }
-  const channels = {worlds:api,agent:createAgent(win,worlds)}
+  const journal=new Journal(join(app.getPath('userData'),'ai-history.sqlite'),app.getVersion())
+  app.once('will-quit',()=>journal.close())
+  const creation=new CreationStore(join(app.getPath('userData'),'creation.sqlite'))
+  app.once('will-quit',()=>creation.close())
+  const channels = {worlds:api,agent:createAgent(win,worlds,journal,creation)}
   for (const [group,methods] of Object.entries(channels)) for (const [name, invoke] of Object.entries(methods)) {
     ipcMain.handle(group+':' + name, async (event, ...args) => {
       const frame = event.senderFrame
@@ -68,6 +75,7 @@ export function bindWorlds(win: BrowserWindow) {
       try {
         return await invoke(...args)
       } catch (err) {
+        if (group==='agent' && err instanceof DraftFormatError) throw Error(err.code)
         const code = err instanceof Error && /^E_[A-Z_]+( |$)/.test(err.message)
           ? err.message.split(' ')[0] : 'E_STORAGE'
         throw Error(code)

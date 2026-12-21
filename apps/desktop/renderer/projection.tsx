@@ -23,6 +23,7 @@ export function describe(t:Template,a:Revision['action']):string {
   if (a.kind==='manuscript') return '文字手稿'
   if (a.kind==='relation') return a.replacement ? '修改关系' : '撤销关系'
   if (a.kind==='remove') return '删除实体'
+  if (a.kind==='repair') return '修复重复实体'
   if (a.kind !== 'act') return {author:'批量建档',create:'建档',revise:'修订',add:'新增实体',link:'建立关联'}[a.kind]
   const action = t.model.actions[a.action]!
   const unit = t.model.eventTypes[action.emit]!.fields.amount?.unit
@@ -96,7 +97,9 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
       </>}
       {node && <>
         <section className="drawer-section">
-          <span className="text-muted-ob">{t.model.entityTypes[node.type]!.label} · {node.id}</span>
+          <span className="text-muted-ob mono" title={node.id}>
+            {t.model.entityTypes[node.type]!.label} · {node.id.length > 14 ? node.id.slice(0, 10) + '…' : node.id}
+          </span>
           <strong>{preview ? '待审预览' : '客观事实'}</strong>
           {Object.entries(node.values).map(([key,value]) => <div className="kv-row" key={key}>
             <span className="kv-key">{t.model.predicates[key]!.label}{t.model.predicates[key]!.derive ? '（派生）' : ''}</span>
@@ -119,8 +122,8 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
         return <div className="local-log" key={e.id} data-event={e.type}>
           <strong>{pending && <span className="local-delta">待审 · </span>}{formatTick(view.timeline!.calendar,e.tick)} · {spec.label}</strong>
           <span>{participants.join(' → ')}　{e.args.amount} {spec.fields.amount?.unit}</span>
-          {e.writes?.map((w,i)=><span key={i}>{nodeName(p,w.subject)} · {t.model.predicates[w.predicate]?.label}　
-            {w.before===undefined?'':displayValue(t,w.predicate,w.before)+' → '}{displayValue(t,w.predicate,w.value)}</span>)}
+          {e.writes?.map((w,i)=><span key={i}>{nodeName(p,w.subject)} · {t.model.predicates[w.predicate]?.label}{' '}
+            <span className="mono">{w.before===undefined?'':displayValue(t,w.predicate,w.before)+' → '}{displayValue(t,w.predicate,w.value)}</span></span>)}
           {cause && <span className="local-delta">↳ {t.model.eventTypes[cause.type]!.label} · {cause.id.slice(0,10)}</span>}
           {e.rule && <span>{t.model.rules?.[e.rule]?.label}</span>}
           <span className="mono text-muted-ob" title={e.id}>{e.type} · {e.id.slice(0,10)}{e.id.includes(':') ? e.id.slice(e.id.indexOf(':')) : ''}</span>

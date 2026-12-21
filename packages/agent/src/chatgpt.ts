@@ -1,3 +1,5 @@
+import type { ModelOption } from '../../contracts/src'
+import { optionsForModel } from './responses'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
@@ -157,10 +159,10 @@ export async function catalog(session:Session,signal:AbortSignal) {
     throw Error('E_GPT_MODELS')
   })
   check(Array.isArray(data?.models),'E_GPT_MODELS')
-  const models:{id:string,name:string}[]=[]
+  const models:ModelOption[]=[]
   for (const m of data.models) {
     if (m?.visibility==='list' && typeof m.slug==='string' && m.slug)
-      models.push({id:m.slug,name:typeof m.display_name==='string'?m.display_name:m.slug})
+      models.push(optionsForModel(m,m.slug,typeof m.display_name==='string'?m.display_name:m.slug))
   }
   check(models.length,'E_PLAN')
   return models

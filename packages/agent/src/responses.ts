@@ -1,3 +1,23 @@
+import { efforts, type Effort, type ModelOption } from '../../contracts/src'
+
+export function optionsForModel(m:Record<string,unknown>,id:string,name:string):ModelOption {
+  const supported=m.supported_reasoning_levels??m.supported_reasoning_efforts
+  if(!Array.isArray(supported))return {id,name}
+  const values=supported.map(x=>typeof x==='string'?x:x?.effort)
+  return {id,name,efforts:efforts.filter(e=>values.includes(e))}
+}
+
+export const validModel=(value:unknown):value is string=>typeof value==='string' && /^[a-zA-Z0-9._:/-]{1,150}$/.test(value)
+
+export async function apiModels(base:string,key:string,signal:AbortSignal):Promise<ModelOption[]> {
+  const res=await fetch(endpoint(base)+'/models',{signal,redirect:'error',headers:{Authorization:'Bearer '+key}})
+  const list=decode(await readBody(res)).data
+  if(!Array.isArray(list))throw Error('E_MODELS')
+  const models=list.filter(m=>validModel(m?.id)).slice(0,1000).map(m=>optionsForModel(m,m.id,m.id))
+  if(!models.length)throw Error('E_MODELS')
+  return models
+}
+
 export const official = 'https://api.openai.com/v1'
 
 export function endpoint(input:string) {
@@ -70,12 +90,16 @@ export function finalText(body:string, stream:boolean):string {
 }
 
 export interface Prompt { instructions:string, input:string }
-export async function responses(base:string,key:string,model:string,prompt:Prompt,stream:boolean,signal:AbortSignal) {
+export async function responses(base:string,key:string,model:string,prompt:Prompt,stream:boolean,signal:AbortSignal,effort?:Effort) {
   const response = await fetch(endpoint(base)+'/responses',{
     method:'POST', signal,redirect:'error',
     headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-    body:JSON.stringify({model,store:false,stream,instructions:prompt.instructions,
+    body:JSON.stringify({model,store:false,stream,...(effort?{reasoning:{effort}}:{}),instructions:prompt.instructions,
       input:[{role:'user',content:[{type:'input_text',text:prompt.input}]}]})
   })
+  if(effort && response.status===400){
+    await response.body?.cancel()
+    throw Error('E_EFFORT')
+  }
   return finalText(await readBody(response),stream)
 }

@@ -10,6 +10,7 @@
     "package": "pnpm --filter singularity package",
     "make": "pnpm --filter singularity make",
     "typecheck": "tsc --noEmit",
+    "eval:agy": "node scripts/evaluate-agy.mjs",
     "test:reference": "node scripts/reference-tests.mjs",
     "test": "pnpm test:reference && vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",

@@ -2,6 +2,8 @@ import { useRef } from 'react'
 import { draftEntityId, type AuthorAction, type AuthorCommand, type AuthorEdit, type Edge, type WorldView } from '@singularity/contracts'
 import { dateLabel, DefinitionList } from './timeline'
 import { extend, managed, viewTemplate } from '../../../packages/templates/src'
+import type { BoundDraft, IdentityChoices } from '@singularity/contracts'
+import { collisions } from '../../../packages/application/src/creation/resolve'
 import './author.css'
 
 export function newDraft():AuthorAction {
@@ -9,14 +11,15 @@ export function newDraft():AuthorAction {
 }
 
 export function withEvidence(input:AuthorAction):AuthorAction {
-  return {...input,draft:{...input.draft,edits:input.draft.edits.map(edit=>({
+  return {kind:'author',text:input.text,draft:{...input.draft,edits:input.draft.edits.map(edit=>({
     ...edit,evidence:edit.evidence.map(e=>({...e,quote:e.quote || input.text}))
   }))}}
 }
 
-type Props = {view:WorldView, input:AuthorAction, change:(next:AuthorAction)=>void}
+type Props = {view:WorldView,input:BoundDraft,change:(next:BoundDraft)=>void,choices:IdentityChoices,chooseIdentity:(next:IdentityChoices)=>void}
 
-export function DraftEditor({view,input,change}:Props) {
+export function DraftEditor({view,input,change,choices,chooseIdentity}:Props) {
+  const matches=input.draftId?collisions(view,input.draft):undefined
   const t = extend(viewTemplate(view),input.draft.definitions??[])
   const {edits} = input.draft
   const next = useRef(0)
@@ -49,7 +52,7 @@ export function DraftEditor({view,input,change}:Props) {
 
   return <section className="author-editor" aria-label="批量建档">
     <label>设定原文
-      <textarea required rows={3} maxLength={8192} value={input.text} placeholder="粘贴设定，再逐条添加实体、属性或关系。"
+      <textarea required rows={3} maxLength={8192} value={input.text} readOnly={!!input.draftId && /^【(模型创作|混合来源)】/.test(input.text)} placeholder="粘贴设定，再逐条添加实体、属性或关系。"
         onChange={e=>change({...input,text:e.target.value})}/>
     </label>
     <p className="text-muted-ms">请核对条目和原文。建档不推进时间，也不触发行动事件。</p>
@@ -57,6 +60,7 @@ export function DraftEditor({view,input,change}:Props) {
     {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
     {edits.map((edit,i)=>{
       const c = edit.command
+      const match=c.op==='create'?matches?.get(c.ref):undefined
       const patch = (change:Partial<AuthorEdit>)=>update(edits.map((e,j)=>i===j ? {...e,...change} : e))
       const set = (command:AuthorCommand)=>patch({command})
       const spec = c.op==='assert' ? t.model.predicates[c.predicate] : undefined
@@ -103,7 +107,22 @@ export function DraftEditor({view,input,change}:Props) {
           {edit.evidence.map((item,index)=><label key={index} className="author-quote">原文摘录<input value={item.quote} maxLength={8192} placeholder="留空引用整段原文"
             onChange={e=>patch({evidence:edit.evidence.map((ref,j)=>j===index?{...ref,quote:e.target.value}:ref)})}/></label>)}
         </div>
-        {c.op==='create' && people.some(n=>n.id!==c.ref && c.name.trim() && n.name.trim()===c.name.trim()) &&
+        {match && c.op==='create' && <div className="local-fields">
+          <label>核对「{c.name}」身份<select required value={choices[match.key]??''}
+            onChange={e=>chooseIdentity({...choices,[match.key]:e.target.value})}>
+            <option value="">请选择同名对象</option>
+            {match.options.map(n=><option key={n.id} value={n.id}>复用 {n.name} · {n.id}</option>)}
+            <option value="new">同名另建</option>
+          </select></label>
+          {match.options.map(n=>{
+            const adjacent=view.links.filter(l=>l.from===n.id||l.to===n.id)
+              .map(l=>view.nodes.find(other=>other.id===(l.from===n.id?l.to:l.from))?.name)
+            return <span key={n.id} className="model-note">{n.id} · {n.id.startsWith('@')?'本批新建':
+              adjacent.length?'关联 '+adjacent.slice(0,4).join('、'):'无可见关系'}</span>
+          })}
+          <span className="author-note">复用时将一并改写所有引用，预览后再确认。</span>
+        </div>}
+        {!matches && c.op==='create' && people.some(n=>n.id!==c.ref && c.name.trim() && n.name.trim()===c.name.trim()) &&
           <p className="author-note">已有同名实体，将独立建档。请按编号核对引用。</p>}
       </div>
     })}
@@ -115,9 +134,9 @@ export function DraftEditor({view,input,change}:Props) {
   </section>
 }
 
-export function DraftReview({view,input,confirmed,onConfirm}:{
+export function DraftReview({view,input,confirmed,inferred,pendingOnly,onConfirm}:{
   view:WorldView
-  input:AuthorAction,confirmed:number[],onConfirm:(list:number[])=>void
+  input:AuthorAction,confirmed:number[],inferred:number[],pendingOnly:boolean,onConfirm:(list:number[])=>void
 }) {
   const t = extend(viewTemplate(view),input.draft.definitions??[])
   const names = new Map(view.nodes.map(n=>[n.id,n.name]))
@@ -133,27 +152,44 @@ export function DraftReview({view,input,confirmed,onConfirm}:{
       String(c.value)+(spec.value?.unit ?? '')
     return (c.holder ? label(c.holder)+'认为 ' : '')+label(c.subject)+' · '+spec.label+' → '+value
   }
+  const {edits,definitions,assumptions}=input.draft
+  const stated=edits.flatMap((edit,i)=>edit.basis==='stated'?[i]:[])
+  function row(i:number){
+    const {command,basis,evidence}=edits[i]!
+    const needsReview=basis==='inferred'
+    const checked=confirmed.includes(i)
+    return <label className={'proposal-row'+(needsReview?' inference-row':'')} key={i}>
+      {needsReview ? <input type="checkbox" data-inference={i} aria-label={'确认推断 '+(i+1)} checked={checked}
+        onChange={e=>onConfirm(e.target.checked?[...confirmed,i]:confirmed.filter(n=>n!==i))}/> :
+        <span className="stated-mark" aria-label={'原文明示 '+(i+1)}>✓</span>}
+      <span className="proposal-row-main">
+        <span className="proposal-row-label">
+          <span>{i+1} · {describe(command)}</span>
+          {needsReview && <span className={'badge '+(checked?'badge-ms-canon':'badge-ms-trial')}>{checked?'已确认':'待确认'}</span>}
+        </span>
+        {evidence.map((e,j)=>e.quote!==input.text && <span key={j} className="proposal-row-evidence">{e.quote}</span>)}
+      </span>
+    </label>
+  }
   return <div className="proposal-rows">
     <details className="evidence-fold"><summary>查看原文依据 <span>设定原文 ▾</span></summary>
       <p className="evidence-fold-body author-source">{input.text}</p>
     </details>
-    <DefinitionList items={input.draft.definitions}/>
-    {input.draft.assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
-    {input.draft.edits.map(({basis,evidence,command:c},i)=>{
-      const inferred = basis==='inferred'
-      return <label className="proposal-row" key={i}>
-        {!inferred ? <input type="checkbox" checked disabled aria-label={'原文明示 '+(i+1)}/> :
-          <input type="checkbox" aria-label={'确认推断 '+(i+1)} checked={confirmed.includes(i)}
-          onChange={e=>onConfirm(e.target.checked?[...confirmed,i]:confirmed.filter(n=>n!==i))}/>}
-        <span className="proposal-row-main">
-          <span className="proposal-row-label">
-            {describe(c)}
-            {inferred ? <span className="badge badge-ms-inferred">推断 · 需确认</span> : <span className="sr-only">明示</span>}
-          </span>
-          {evidence.map((e,j)=>e.quote!==input.text && <span key={j} className="proposal-row-evidence">{e.quote}</span>)}
-        </span>
-      </label>
-    })}
+    {inferred.length>0 && <>
+      <h3 className="review-section">{pendingOnly?'待确认推断':'推断'} · {inferred.length} 项<span>请逐项核对</span></h3>
+      {inferred.map(row)}
+    </>}
+    {!pendingOnly && <>
+      {assumptions.map((note,i)=><div className="source-quote" key={i}>假设 · {note}</div>)}
+      {!!definitions?.length && <details className="evidence-fold review-definitions" open>
+        <summary>新增定义 · {definitions.length} 项 <span aria-hidden="true">▾</span></summary>
+        <DefinitionList items={definitions}/>
+      </details>}
+      {stated.length>0 && <>
+        <h3 className="review-section">原文明示 · {stated.length} 项<span>无需勾选</span></h3>
+        {stated.map(row)}
+      </>}
+    </>}
   </div>
 }
 

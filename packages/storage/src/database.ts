@@ -30,7 +30,7 @@ export class Store {
             world_id TEXT PRIMARY KEY REFERENCES world(id), source_id TEXT NOT NULL
           ) STRICT;
           PRAGMA user_version=1;`)
-        } else if (version !== 1 && version !== 2) throw Error('E_DATABASE_VERSION')
+        } else if (version !== 1 && version !== 2 && version !== 3) throw Error('E_DATABASE_VERSION')
       })
     } catch (error) {
       this.db.close()
@@ -38,11 +38,13 @@ export class Store {
     }
   }
 
-  // VACUUM must run outside the transaction that first enables v2 commands.
-  prepareUpgrade() {
-    if (this.file === ':memory:' || this.db.prepare('PRAGMA user_version').get()?.user_version !== 1) return
+  get version(){return Number(this.db.prepare('PRAGMA user_version').get()?.user_version)}
+
+  // VACUUM must run outside the transaction that enables new commands.
+  prepareUpgrade(target:2|3=2) {
+    if (this.file === ':memory:' || this.version>=target) return
     if (!this.db.prepare('SELECT 1 FROM world LIMIT 1').get()) return
-    this.db.prepare('VACUUM INTO ?').run(this.file + '.v1-' + randomUUID() + '.bak')
+    this.db.prepare('VACUUM INTO ?').run(this.file + '.v'+this.version+'-' + randomUUID() + '.bak')
   }
 
   transaction<T>(work: () => T): T {

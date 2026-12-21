@@ -2,6 +2,10 @@
 
 [整体方案](architecture.md) · [运行时设计](agent/runtime.md) · [模型与 Agent 接入](agent/model-access.md) · [输出协议](agent/response.schema.json) · [世界引擎](world-engine.md) · [WDL](wdl/README.md)
 
+优化前的问题见[创作 Agent 问题分析（桌面端 0.0.20）](agent/creation-workflow-analysis.md)。[运行时说明](agent/runtime.md)记录了 P0 手稿复用、P1 连续创作、P2 纪事、规则草案与历史修复，以及 P3 草稿版本、跨会话素材引用和[创作评测](agent/creation-evaluation.md)的实现。
+
+[创作流程架构优化方案](agent/creation-workflow-design.md)说明如何复用已有实体、限定采纳范围，并在同一份草稿上完成多轮修改、预览与审批。
+
 首版由桌面应用在本机编排任务。工作台通过受限 IPC 发起请求，Agent 只接触应用层授予的工具。在需要理解语言或选择行动时调用模型。内置创作 Agent 和角色规划器共享模型适配器，隔离上下文、输出结构与可用工具。推演调度、类型检查、规则裁决、审批和提交均由程序控制。
 
 **首版 P0 提供两种执行方式。** 内置 Runner 使用 OpenAI API、兼容网关或 ChatGPT 套餐。外部创作通过 Agent Provider 将完整任务委托给本机官方 Antigravity CLI。两者共用证据、可见性与审批要求。仅配置 agy 时可以进行创作、设定审查和本地结算。自主角色规划需要另选 Model Provider。
@@ -61,7 +65,7 @@ flowchart TD
 
 **编排方式**　应用层保存回合状态、工具调用和预算。模型可提出检索需求，应用层验证后执行。对一次回合设置最大工具调用数、最大修复次数、令牌和耗时上限。遇到相同请求和相同诊断时停止重复尝试。由用户补充信息后，从最新有效基线恢复。模型调用期间不持有数据库写锁。
 
-**外部 Agent 适配器**　只交付经裁剪的任务和材料。外部回复仅接受 answer、clarify、draft、form，其他文本作为待核实的创作建议。外部任务不进入下面的逐次模型工具循环，不能获得 Singularity 的提交、分叉或推演权限。详见[委托流程](agent/model-access.md)。
+**外部 Agent 适配器**　只交付经裁剪的任务和材料。创作回复与内置适配器共用本机校验。首次创作可返回 `creation`，修改提案时可返回 `amend`。外部任务不进入下面的逐次模型工具循环，不能获得 Singularity 的提交、分叉或推演权限。详见[委托流程](agent/model-access.md)。
 
 **模型适配器**　统一接收任务类型、输入 JSON、允许的输出 Schema、工具列表、预算和取消信号。返回结构化值、模型标识、用量和结束原因。首版只流式推送进度，完整输出核验后再展示回答或预览。测试使用固定返回的适配器。选择模型供应商不进入世界定义。
 

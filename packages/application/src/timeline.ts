@@ -13,6 +13,7 @@ function title(t:Template,a:BaseAction){
     case 'act': return t.model.actions[a.action]?.label ?? a.action
     case 'author': return a.text.slice(0,48)
     case 'remove':return '移除实体'
+    case 'repair':return '修复重复实体'
     case 'relation':return '修订关系'
     case 'revise':return '修订档案'
     case 'manuscript':return '文字手稿'
@@ -25,7 +26,8 @@ function subjects(a:BaseAction,id:string):string[]{
     case 'remove':return [a.entity]
     case 'act':return Object.values(a.args).filter((x):x is string=>typeof x==='string')
     case 'relation':return [a.edge.from,a.edge.to,...(a.replacement?[a.replacement.from,a.replacement.to]:[])]
-    case 'link':return [a.from,a.to]
+    case 'link':case 'repair':return [a.from,a.to]
+    case 'revise':return Object.keys(a.names)
     case 'author': {
       const refs=new Map(a.draft.edits.flatMap(({command:c},i)=>c.op==='create'?[[c.ref,'n'+i+'-'+id] as const]:[]))
       return a.draft.edits.flatMap(({command:c})=>c.op==='create'?[c.ref]:
@@ -117,6 +119,7 @@ export function program(t:Template,history:Revision[],rev:string):Program{
       continue
     }
     if(a.kind==='move'){
+      check(all.get(a.ref)?.action.kind!=='repair','E_HISTORY_IMPACT')
       const e=entries.find(e=>e.id===a.ref)
       check(e,'E_REF')
       e.when=a.when

@@ -70,8 +70,17 @@ export interface AuthorAction {
 export const draftEntityId = (revision:string,index:number) => 'n'+index+'-'+revision
 export type Approval = string | { id:string, confirmed:number[] }
 export type Edge = {from:string, key:string, to:string}
+export type RepairPair = {from:string,to:string}
+export type RepairAction = RepairPair & {kind:'repair',winners:string[]}
+export type RepairReport = {
+  sides:{id:string,facts:string[],references:{rev:string,tick:number,title:string}[]}[]
+  conflicts:{id:string,label:string}[][]
+  blocked:string[]
+  moves:string[]
+}
 export type Action = BaseAction | TimeAction
 export type BaseAction =
+  | RepairAction
   | { kind:'manuscript', text:string }
   | { kind:'remove', entity:string }
   | { kind:'relation', edge:Edge, replacement:Edge|null }
@@ -129,6 +138,7 @@ export interface Proposal {
   tick: number
 }
 export interface WorldAPI {
+  inspectRepair(input:Cursor & RepairPair):Promise<RepairReport>
   readAt(input:At):Promise<Slice>
   timeline(input:Cursor & {from:number,to:number,entity?:string,offset?:number}):Promise<EntryInfo[]>
   list(): Promise<{ id: string, name: string, template: string }[]>
@@ -142,20 +152,73 @@ export interface WorldAPI {
   importArchive(): Promise<WorldView | null>
 }
 
+export const efforts=['none','minimal','low','medium','high','xhigh','max'] as const
+export type Effort=typeof efforts[number]
+export type ModelOption={id:string,name:string,efforts?:Effort[]}
+export type ConnectionLog={started:number,elapsed:number,operation:string,provider:string,result:string,version:string}
+export type HistoryScope={world:string,branch:Branch}
+export type HistoryQuery=HistoryScope & {before?:number,errorsOnly:boolean}
+export interface HistoryItem extends HistoryScope {
+  seq:number, requestId:string, rev:string, tick:number, thread:string, started:number, elapsed:number|null,
+  provider:string, model:string, effort:string, intent:string, directory:number, context:number,
+  text:string, answer:string, stage:string, error:string|null, version:string
+}
+export type HistoryDetail=HistoryItem & {raw:string|null,truncated:number}
 export type Connect =
   | {kind:'restore'}
   | {kind:'api', base:string, key:string, model:string, remember:boolean}
-  | {kind:'chatgpt', newAccount?:true}
-  | {kind:'agy', personalPlanConfirmed:boolean,transport?:'acp'|'headless'}
+  | {kind:'chatgpt', newAccount?:true,autoRestore?:boolean}
+  | {kind:'agy', personalPlanConfirmed:boolean,remember?:boolean,transport?:'acp'|'headless'}
 
 export type Connection =
   | {kind:'offline', warning?:string}
   | {kind:'api', id:string, base:string, model:string, remembered:boolean}
-  | {kind:'chatgpt', id:string, account:string, models:{id:string,name:string}[]}
-  | {kind:'agy', id:string, path:string, version:string,transport:'acp'|'headless'}
+  | {kind:'chatgpt', id:string, account:string, autoRestore:boolean, models:ModelOption[]}
+  | {kind:'agy', id:string, path:string, version:string,remembered:boolean,transport:'acp'|'headless'}
 
 export type ComposeIntent = 'auto' | 'create' | 'extract'
+export type SourceRef = {id:string,version:number}
+export type CreationPoint=Cursor & {at:number}
+export type Material={id:string,kind:'draft'|'source'|'published',rev:string,at:number,title:string,version:number,updated:number}
+export type MaterialQuery=CreationPoint & {id:string}
+export type ContextRef={kind:'entity',id:string}|{kind:'passage',id:string,version:number,paragraph:number}
+export type SourceQuery = Cursor & {at:number,sourceRef:SourceRef}
+export type CreationIdea={kind:'note'|'rule',quote:string,origin:'作者原文'|'模型手稿'|'已存手稿'|'提案原文'}
+export type IdeaHint={kind:'note'|'rule',quote:string,messageId:'source'|'manuscript'}
+export type SourceOptions = {
+  groups:{label:string,items:{index:number,label:string,category?:string}[]}[]
+  selected:number[]
+  paragraphs:string[]
+  origin:'模型创作'|'混合来源'
+}
+export type BoundDraft = AuthorAction & {draftId?:string}
+export type IdentityChoices = Record<string,string>
+export type ReviewKey = {draftId:string,version:number}
+export type DisplayKey = ReviewKey & {proposalId:string,target:Branch}
+export type ReviewUpdate = ReviewKey & (
+  | {op:'resume'|'discard'|'park'|'resetIdentity'}
+  | {op:'checkout',snapshot:number}
+  | {op:'target',target:Branch}
+  | {op:'select',items:string[]}
+  | {op:'identify',key:string,choice:string}
+)
+export type ReviewApproval = DisplayKey & {confirmed:string[],via:'button'|'text',text:string}
+export type ReviewCard = ReviewKey & {
+  versions:number[]
+  ideas:CreationIdea[]
+  thread:string,target:Branch,at:number,phrase:string,prose:string
+  hasIdentityChoices:boolean
+  items:{id:string,group:string,label:string,selected:boolean}[]
+  questions:{key:string,label:string,options:{id:string,label:string}[]}[]
+  changes:string[],required:{id:string,label:string}[],issue?:string
+  action?:AuthorAction,proposal?:Proposal
+}
 export interface ComposeRequest extends Cursor {
+  reference?:ContextRef
+  reviewTarget?:Branch
+  amend?:ReviewKey
+  sourceRef?:SourceRef
+  effort?:Effort
   at?:number
   intent:ComposeIntent
   connection:string
@@ -165,13 +228,35 @@ export interface ComposeRequest extends Cursor {
   includeEntities:boolean
 }
 export type FormSuggestion = {kind:'form',key:string,label:string,args:Record<string,string|number>}
-export type ComposeResult = {kind:'chronicle',title:string,text:string,tick:number|null} | AuthorAction | FormSuggestion | {kind:'clarify',question:string,candidates:string[]} |
-  {kind:'answer',text:string,recordIds:[]}
+export type ComposeResult = {kind:'chronicle',title:string,text:string,tick:number|null} | BoundDraft | FormSuggestion | {kind:'clarify',question:string,candidates:string[]} |
+  {kind:'answer',text:string,recordIds:[],sourceRef?:SourceRef,warning?:string}
 export interface AgentAPI {
+  materials(point:CreationPoint):Promise<Material[]>
+  readMaterial(input:MaterialQuery):Promise<{text:string,sourceRef?:SourceRef}>
+  removeMaterial(input:MaterialQuery):Promise<void>
+  reopenReview(input:MaterialQuery):Promise<ReviewCard>
+  compareReview(input:ReviewKey & {snapshot:number}):Promise<{prose:string,changes:string[]}>
+  currentReview(point:Cursor & {at:number}):Promise<ReviewCard|null>
+  updateReview(update:ReviewUpdate):Promise<ReviewCard|null>
+  displayed(key:DisplayKey):Promise<void>
+  approveReview(input:ReviewApproval):Promise<WorldView>
+  inspectSource(query:SourceQuery):Promise<SourceOptions>
+  excerptSource(query:SourceQuery & {paragraphs:number[],instruction:string}):Promise<SourceRef>
+  editSource(query:SourceQuery & {text:string}):Promise<SourceRef>
+  selectSource(query:SourceQuery & {selected:number[]}):Promise<BoundDraft>
+  previewDraft(input:{draftId:string,change:Change,choices:IdentityChoices}):Promise<{proposal:Proposal,action:Action}>
+  connectionLogs():Promise<ConnectionLog[]>
+  clearConnectionLogs():Promise<void>
+  models(connection:string):Promise<ModelOption[]>
+  history(query:HistoryQuery):Promise<HistoryItem[]>
+  detail(query:HistoryScope & {requestId:string}):Promise<HistoryDetail>
+  clearHistory(scope:HistoryScope):Promise<void>
+  startup():Promise<Connection>
+  autoRestore(enabled:boolean):Promise<Connection>
   status(): Promise<Connection>
   connect(options:Connect): Promise<Connection>
   disconnect(): Promise<Connection>
-  compose(request:ComposeRequest): Promise<ComposeResult>
+  compose(request:ComposeRequest): Promise<ComposeResult & {review?:ReviewCard,ideas?:CreationIdea[]}>
   cancel(): Promise<void>
   usage(): Promise<void>
 }

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { check } from '../../application/src/input'
+import { efforts, type Effort, type ModelOption } from '../../contracts/src'
 import { decode, type Prompt } from './responses'
 
 const deny = ['command','read_file','write_file','read_url','execute_url','mcp'].map(k=>k+'(*)')
@@ -34,12 +36,77 @@ function allowedEvent(event:Record<string,any>) {
 export const acpArgs=['--settings',JSON.stringify(settings),'--disable-slash-commands','acp',
   '--stdio','--sandbox','--include-default-customizations=false','--disable-telemetry']
 
+export type AgyModel=ModelOption & {variants:Partial<Record<Effort,string>>}
+export type AgySelection={id:string,name:string,variant:string,effort?:Effort}
+
+export function parseModels(out:string){
+  const models=new Map<string,AgyModel>()
+  for(const line of out.split(/\r?\n/)){
+    const match=/^([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,149})\t([^\x00-\x1f]{1,160})$/.exec(line)
+    if(!match)continue
+    const variant=match[1]!,label=match[2]!
+    const level=efforts.find(e=>variant.endsWith('-'+e) && label.toLowerCase().endsWith('('+e+')'))
+    const id=level?variant.slice(0,-level.length-1):variant
+    const name=level?label.slice(0,-level.length-2).trim():label
+    const model=models.get(id)??{id,name,variants:{} as AgyModel['variants']}
+    if(level)model.variants[level]=variant
+    models.set(id,model)
+  }
+  check(models.size && models.size<=500,'E_MODELS')
+  return [...models.values()].map(m=>({...m,efforts:efforts.filter(e=>m.variants[e])}))
+}
+
+export async function agyModels(path:string,identity:string|undefined,signal:AbortSignal){
+  check(checkAccount(await runProcess(path,agyStatusArgs,signal))===identity,'E_AGY_CHANGED')
+  const result=await runProcess(path,['--settings',JSON.stringify(accountSettings),'models'],signal)
+  check(result.code===0,'E_MODELS')
+  return parseModels(result.out)
+}
+
+// Only model and thought-level values offered by this ACP session may be set.
+function option(config:any,values:string[]){
+  const options=Array.isArray(config?.options)?config.options.flatMap((v:any)=>v.options??[v]):[]
+  for(const value of values){
+    const found=options.find((v:any)=>typeof v.value==='string' &&
+      (v.value.toLowerCase()===value.toLowerCase() || v.name?.toLowerCase()===value.toLowerCase()))
+    if(found)return found.value as string
+  }
+}
+
 // Each delegation starts a fresh client with no filesystem, terminal or MCP
 // capabilities. Only the completed turn's public text is exposed to compose.
-function acpTurn(cwd:string,text:string,write:(line:string)=>void){
+function acpTurn(cwd:string,text:string,write:(line:string)=>void,selection?:AgySelection){
+  let pending='',changedModel=false,expected:{key:string,value:string}|undefined
   let step=0,sessionId='',answer='',done=false
   function send(method:string,params:object){
+    pending=method
     write(JSON.stringify({jsonrpc:'2.0',id:++step,method,params})+'\n')
+  }
+  function configure(result:any){
+    if(selection){
+      const {id,name,variant,effort}=selection
+      const configs=Array.isArray(result?.configOptions)?result.configOptions:[]
+      const find=(key:string)=>configs.find((c:any)=>c.id===key || c.category===key)
+      if(expected)check(find(expected.key)?.currentValue===expected.value,'E_MODEL')
+      function set(key:string,value:string){
+        expected={key,value}
+        send('session/set_config_option',{sessionId,configId:find(key).id,value})
+      }
+      if(!changedModel){
+        changedModel=true
+        const model=find('model')
+        const value=option(model,[id,variant,name])
+        check(value,'E_MODEL')
+        if(value!==model.currentValue)return set('model',value)
+      }
+      if(effort && find('model')?.currentValue!==variant){
+        const thought=find('thought_level')
+        const value=option(thought,effort==='xhigh'?['xhigh','extra','extra_high']:[effort])
+        check(value,'E_EFFORT')
+        if(value!==thought.currentValue)return set('thought_level',value)
+      }
+    }
+    send('session/prompt',{sessionId,prompt:[{type:'text',text}]})
   }
   send('initialize',{protocolVersion:1,clientCapabilities:{}})
   return {
@@ -49,9 +116,9 @@ function acpTurn(cwd:string,text:string,write:(line:string)=>void){
       if(msg.method){
         check(!('id' in msg) && msg.method==='session/update','E_PERMISSION')
         const update=msg.params?.update
-        check(step===3 && msg.params?.sessionId===sessionId && update,'E_RESPONSE')
+        check(sessionId && msg.params?.sessionId===sessionId && update,'E_RESPONSE')
         if(update.sessionUpdate==='agent_message_chunk'){
-          check(update.content?.type==='text' && typeof update.content.text==='string','E_RESPONSE')
+          check(pending==='session/prompt' && update.content?.type==='text' && typeof update.content.text==='string','E_RESPONSE')
           answer+=update.content.text
         }else check(['agent_thought_chunk','plan','usage_update','available_commands_update',
           'current_mode_update','config_option_update','session_info_update'].includes(update.sessionUpdate),'E_PERMISSION')
@@ -70,7 +137,10 @@ function acpTurn(cwd:string,text:string,write:(line:string)=>void){
       }else if(step===2){
         check(typeof result?.sessionId==='string' && result.sessionId.length,'E_RESPONSE')
         sessionId=result.sessionId
-        send('session/prompt',{sessionId,prompt:[{type:'text',text}]})
+        configure(result)
+      }else if(pending==='session/set_config_option'){
+        check(step<=4,'E_MODEL')
+        configure(result)
       }else{
         check(result?.stopReason==='end_turn' && answer.trim(),'E_RESPONSE')
         done=true
@@ -84,7 +154,7 @@ function acpTurn(cwd:string,text:string,write:(line:string)=>void){
   }
 }
 
-export async function runProcess(file:string,args:string[],signal:AbortSignal,stdin='') {
+export async function runProcess(file:string,args:string[],signal:AbortSignal,stdin='',selection?:AgySelection) {
   const cwd=await mkdtemp(join(tmpdir(),'singularity-agent-'))
   try {
     return await new Promise<{code:number|null,out:string,err:string}>((resolve,reject)=>{
@@ -109,7 +179,7 @@ export async function runProcess(file:string,args:string[],signal:AbortSignal,st
       signal.addEventListener('abort',abort,{once:true})
       child.on('error',()=>{failure='E_CLI'})
       child.stdin.on('error',()=>stop('E_CLI'))
-      const acp=args.includes('acp') && !args.includes('--help')?acpTurn(cwd,stdin,line=>child.stdin.write(line)):undefined
+      const acp=args.includes('acp') && !args.includes('--help')?acpTurn(cwd,stdin,line=>child.stdin.write(line),selection):undefined
       child.stdout.setEncoding('utf8').on('data',chunk=>{
         if (!failure) out+=chunk
         if (out.length>1024*1024) return stop('E_RESPONSE')
@@ -156,6 +226,9 @@ export function checkAccount({code,out,err}:{code:number|null,out:string,err:str
     throw Error('E_AGY_LOGIN')
   }
   check(code===0 && /\bGoogle OAuth\b/i.test(status),'E_AGY_STATUS')
+  // Match the user confirmed during setup without exposing CLI output or email.
+  const accounts=new Set(status.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g))
+  if(accounts.size===1)return createHash('sha256').update([...accounts][0]!).digest('hex')
 }
 
 export async function probe(signal:AbortSignal,transport:'acp'|'headless'='headless') {
@@ -178,8 +251,8 @@ export async function probe(signal:AbortSignal,transport:'acp'|'headless'='headl
       const acp=await runProcess(file,[...acpArgs,'--help'],signal)
       check(acp.code===0 && /agy acp/.test(acp.out+acp.err),'E_CLI')
     }
-    checkAccount(await runProcess(file,agyStatusArgs,signal))
-    return {path:file,version}
+    const identity=checkAccount(await runProcess(file,agyStatusArgs,signal))
+    return {path:file,version,identity}
   }
   throw Error('E_CLI')
 }
@@ -202,11 +275,13 @@ export function parseAgy({out,code,err}:{out:string,code:number|null,err:string}
   return result.response as string
 }
 
-export async function delegate(path:string,version:string,prompt:Prompt,signal:AbortSignal,transport:'acp'|'headless'='headless') {
+export async function delegate(path:string,version:string,prompt:Prompt,signal:AbortSignal,transport:'acp'|'headless'='headless',identity?:string,selection?:AgySelection) {
   const current=await probe(signal,transport)
+  check(current.identity===identity,'E_AGY_CHANGED')
   check(path===current.path && version===current.version,'E_CLI')
   const content=prompt.instructions+'\n'+prompt.input
-  if(transport==='acp')return (await runProcess(path,acpArgs,signal,content)).out
+  if(transport==='acp')return (await runProcess(path,acpArgs,signal,content,selection)).out
   const stdin=JSON.stringify({event:'user',message:{content}})+'\n'
-  return parseAgy(await runProcess(path,agyArgs,signal,stdin))
+  const args=selection?[...agyArgs,'--model',selection.variant]:agyArgs
+  return parseAgy(await runProcess(path,args,signal,stdin))
 }

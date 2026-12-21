@@ -10,9 +10,22 @@
 
 以下为本地单人版设计。官方接口和资格依据本次核对的官方文档，接入和发布前复核。当前尚未完成真实账户授权与推理联调。
 
-## 0.0.16 实现范围
+## 0.0.19 模型和思考强度
 
-[主进程](../../apps/desktop/main/agent.ts)维护一个活动连接，窗口只能经固定 IPC 入口配置、查询、取消和发起任务。启动不自动恢复账号。本机仅保留一个持久绑定，通过 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密后原子替换用户数据目录中的 `connections.bin`。加密失败时拒绝保存。状态只返回展示所需的账号、模型、地址或 CLI 路径等信息。凭据不进入世界数据库和归档。
+模型菜单绑定当前连接，选择模型或思考强度会更换话题。主进程验证发送参数，默认不覆盖服务设置。修改不会改写已保存的凭据或默认模型。服务拒绝时显示错误，用户决定是否改回默认值后重新发送。模型切换和连接错误见[本机诊断](runtime.md)。
+
+- API 可手动输入模型 ID 或主动查询已配置地址的 `GET /models`。ChatGPT 仅使用官方授权返回的可见模型。按模型列表中的 `supported_reasoning_levels` 或 `supported_reasoning_efforts` 限制可选强度。缺少元数据时显示可尝试的级别，实际支持情况由服务确认。显式指定后发送 [Responses 推理参数](https://developers.openai.com/api/docs/guides/reasoning) `reasoning.effort`。
+- agy 读取 `models`，只合并 ID 后缀与名称中的强度相符的版本。跟随默认时不传覆盖参数。Headless 传实际版本 ID，ACP 先依据 [agy ACP](https://antigravity.google/docs/ide/extensions/acp/) 的会话选项校验，通过 [session/set_config_option](https://agentclientprotocol.com/protocol/session-config-options) 设置模型，必要时设置 `thought_level`，确认生效后才提交任务。无法匹配选项时中止，不改用默认模型。
+
+## 0.0.18 实现范围
+
+[主进程](../../apps/desktop/main/agent.ts)维护一个活动连接，窗口只能经固定 IPC 入口配置、查询、取消和发起任务。启动时按本机设置尝试自动恢复一次。本机仅保留一个持久绑定，通过 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密后原子替换用户数据目录中的 `connections.bin`。加密失败时拒绝保存。状态只返回展示所需的账号、模型、地址或 CLI 路径等信息。凭据不进入世界数据库和归档。
+
+`agent.startup` 在同一主进程中合并并发恢复，重载窗口只读取当前连接。恢复失败保留原配置，允许手动重试或清除。`agent.status` 仅读取状态，启动和恢复均不会调用创作模型或重发任务。
+
+- 记住的 API 配置只在本机解密，首次发送或主动获取模型列表时才请求接口。未勾选保存时不会替换已有绑定。
+- ChatGPT 仅在开启自动恢复后联网刷新必要的授权并读取可用模型。旧版绑定保留手动恢复，可在连接后切换设置。禁止在启动时自动拉起浏览器重新授权。
+- agy 只保存委托方式和经加密存储的账号校验值。校验值取自登录状态中可唯一识别的邮箱，不向界面传递邮箱或校验值。自动恢复重新探测 CLI 路径、版本、能力和 Google 登录。发送前再次核对账号。状态不明或账号变化时阻止继续委托，不自动换号或切换服务。清除只影响本应用，不修改 CLI 登录。
 
 三个入口共用本机组装的[短期上下文](runtime.md)。延续话题会向当前服务重发最近最多 6 轮的作者文字和回复正文或摘要。连接或模型变化后不复用。实体目录只对单次发送生效，对话正文可能包含已提及的实体。移除上下文标签只影响后续发送，无法撤回服务或 CLI 已收到的内容。
 
@@ -136,7 +149,7 @@ Google 允许第三方界面通过支持的协议运行未修改的 Antigravity�
 1. **探测与登录**。用户选择本机原版 CLI。桌面主进程检查可执行程序，使用 `agy acp --help` 探测能力，使用 `agy login --status` 检查登录。缺少 CLI 或登录时展示[官方登录指引](https://antigravity.google/docs/install/?tab=cli)，由用户通过 `agy login` 完成。登录成功只证明存在会话。需要用户在官方 CLI 核对当前账号与个人套餐，无法确认计费来源时显示“待核实”并暂停委托，不能把 API Key 或 Cloud 计费会话标成订阅。
 2. **ACP 主路径**。桌面主进程使用固定参数启动 `agy acp`，经标准输入输出进行 JSON-RPC 通信。初始化并协商能力，创建隔离会话，提交任务，接收进度、权限请求和最终结果。每个任务创建新会话，切换世界、分支、视角或账号时不续用原会话。只使用协商成功的能力。[ACP 启动方式](https://antigravity.google/docs/cli/acp/) · [会话和权限](https://antigravity.google/docs/ide/extensions/acp/)
 3. **Headless 单次路径**。使用官方 Headless 模式执行一项完整任务。公开样例可用 `agy -p` 与 `--output-format json`。私有正文使用 `agy --input-format stream-json --output-format stream-json`，经标准输入提交一个任务并读取最终 result。禁止把私有内容放进命令行或拼接 shell 命令。检查进程退出、结果状态、权限拒绝和最终 response。退出码 0 仍可能伴随工具未获授权，外层 JSON 也不证明内层符合创作协议。[Headless 输出和权限](https://antigravity.google/docs/cli/headless/)
-4. **结果导入**。仅向 agy 提供用户选中的任务和经过视角过滤的必要材料。普通创作文本作为未确认建议展示。结构化导入仅接受现有协议中的 answer、clarify、draft 或 form，逐项核对证据与实体。拒绝 tool、simulate、draftThenSimulate 和角色意图。格式错误时保留为待整理文本，不能自动发起另一轮模型修复。
+4. **结果导入**。仅向 agy 提供用户选中的任务和经过视角过滤的必要材料。普通创作入口接受 answer、clarify、draft、form、chronicle 或 creation。修改提案时仅接受 amend、answer 或 clarify，逐项核对证据与实体。拒绝 tool、simulate、draftThenSimulate 和角色意图。结构化校验失败时保留可独立解析的正文，不能自动发起另一轮模型修复。
 5. **权限与隔离**。使用独立临时工作目录、受控环境和最小能力，不传应用密钥、真实项目路径、世界库或写入工具。官方 CLI 自有权限规则可能自动允许操作，工作目录不能代替进程隔离。首版要求运行前验证可限制文件、命令及外部工具访问，禁止自动批准或全局放权。隔离不成立时阻止发送材料，提示用户检查配置。向用户说明委托内容可能进入官方 CLI 的会话历史。
 6. **中断与恢复**。取消时停止接收结果并按协商能力取消会话，必要时结束本任务子进程。额度不足、授权失效、断流或超时都不提交草案，不自动改用 API 或改走另一种传输。若结果状态未知，保留任务记录并让用户决定是否再次委托。应用内断开连接不删除 CLI 共享登录状态。
 
