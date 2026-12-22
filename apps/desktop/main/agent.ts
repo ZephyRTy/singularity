@@ -41,6 +41,7 @@ async function save(value:Vault) {
   finally { await unlink(temp).catch(()=>{}) }
 }
 
+import {runSimulation} from '../../../packages/application/src/run'
 export function createAgent(win:BrowserWindow,worlds:Worlds,journal:Journal,store=new CreationStore()):AgentAPI {
   let available:ModelOption[]=[]
   let cliModels:AgyModel[]=[]
@@ -441,6 +442,25 @@ export function createAgent(win:BrowserWindow,worlds:Worlds,journal:Journal,stor
     cancel:async()=>cancel(),
     usage:async()=>shell.openExternal('https://chatgpt.com/settings/usage'),
     connect:options=>tracked('连接',options?.kind,signal=>connect(options,signal)),
+    runSimulation:request=>task(async signal=>{
+      if(request.mode==='script')return runSimulation(worlds,request,signal)
+      const selected=current,provider=account
+      check((selected.kind==='chatgpt'||selected.kind==='api') && request.connection===selected.id,'E_CONNECTION')
+      const {model}=request
+      check(validModel(model) && (selected.kind==='api'?model===selected.model||available.some(m=>m.id===model):
+        selected.models.some(m=>m.id===model)),'E_MODEL')
+      return runSimulation(worlds,request,signal,async prompt=>{
+        check(current===selected && account===provider,'E_CONNECTION')
+        if(provider?.kind==='api')return responses(provider.base,provider.key,model,prompt,false,signal)
+        check(provider?.kind==='chatgpt','E_CONNECTION')
+        const session=await renew(provider.session,signal)
+        if(session!==provider.session){
+          provider.session=session
+          await save({...await load(),saved:provider})
+        }
+        return responses(official,session.access,model,prompt,true,signal)
+      })
+    }),
     compose:request=>task(signal=>compose(request,signal)),
     disconnect:()=>tracked('断开或清除',current.kind,async()=>{
       const clear=current.kind==='offline' || current.kind==='chatgpt' || current.remembered

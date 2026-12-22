@@ -6,6 +6,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,

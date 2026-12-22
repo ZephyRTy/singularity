@@ -1,7 +1,8 @@
+import {RelationFields} from './relations'
 import { useRef } from 'react'
-import { draftEntityId, type AuthorAction, type AuthorCommand, type AuthorEdit, type Edge, type WorldView } from '@singularity/contracts'
+import { draftEntityId, draftRelationId, type AuthorAction, type AuthorCommand, type AuthorEdit, type Edge, type WorldView } from '@singularity/contracts'
 import { dateLabel, DefinitionList } from './timeline'
-import { extend, managed, viewTemplate } from '../../../packages/templates/src'
+import { attributeLabel, extend, managed, viewTemplate } from '../../../packages/templates/src'
 import type { BoundDraft, IdentityChoices } from '@singularity/contracts'
 import { collisions } from '../../../packages/application/src/creation/resolve'
 import './author.css'
@@ -86,9 +87,12 @@ export function DraftEditor({view,input,change,choices,chooseIdentity}:Props) {
               ? {...c,subject:e.target.value,target:''} : {...c,subject:e.target.value})}>
               <option value="">选择主体</option>{options(spec?.subject)}
             </select></label>
-            {'target' in c ? <label>关系目标<select required value={c.target} onChange={e=>set({...c,target:e.target.value})}>
+            {'target' in c ? <><label>关系目标<select required value={c.target} onChange={e=>set({...c,target:e.target.value})}>
               <option value="">选择目标</option>{options(spec?.target,c.subject)}
-            </select></label> : <>
+            </select></label>
+              {t.model.relationTypes?.[c.predicate] && <RelationFields schema={t.model.relationTypes[c.predicate]!}
+                values={c.attributes} change={attributes=>set({...c,attributes})}/>}
+            </> : <>
               <label>认知归属<select value={c.holder ?? ''} onChange={e=>set({...c,holder:e.target.value || null})}>
                 <option value="">客观事实</option>{options()}
               </select></label>
@@ -148,7 +152,7 @@ export function DraftReview({view,input,confirmed,inferred,pendingOnly,onConfirm
   function describe(c:AuthorCommand) {
     if (c.op==='create') return '新增'+t.model.entityTypes[c.type]!.label+' · '+label(c.ref)
     const spec = t.model.predicates[c.predicate]!
-    const value = 'target' in c ? label(c.target) : typeof c.value==='boolean' ? (c.value?'是':'否') :
+    const value = 'target' in c ? label(c.target)+attributeLabel(t.model,c.predicate,c.attributes) : typeof c.value==='boolean' ? (c.value?'是':'否') :
       String(c.value)+(spec.value?.unit ?? '')
     return (c.holder ? label(c.holder)+'认为 ' : '')+label(c.subject)+' · '+spec.label+' → '+value
   }
@@ -194,7 +198,7 @@ export function DraftReview({view,input,confirmed,inferred,pendingOnly,onConfirm
 }
 
 // Walk the selected cursor, never including a future edit or a sibling branch.
-export function Evidence({view,entity,edge}:{view:WorldView,entity:string,edge?:Edge}) {
+export function Evidence({view,entity,edge,relationId}:{view:WorldView,entity:string,edge?:Edge,relationId?:string}) {
   const history = new Map(view.history.map((r,i)=>[r.rev,{...r,index:i}]))
   const entries = []
   // Use the cut and retimed program, including inherited evidence at a fork root.
@@ -204,6 +208,13 @@ export function Evidence({view,entity,edge}:{view:WorldView,entity:string,edge?:
     if(!r)continue
     const {rev,index}=r
     const action=r.action.kind==='date'?r.action.edit:r.action
+    if(action.kind==='relationEdit' && (!edge || relationId===action.id)){
+      entries.push(<div className="drawer-section" key={rev}>
+        <strong>{action.attributes?'修改关系属性':'结束关系'} · r{index} · {dateLabel(view,e.tick)}</strong>
+        <p>{viewTemplate(view).model.predicates[action.edge.key]?.label}
+          {attributeLabel(viewTemplate(view).model,action.edge.key,action.attributes??undefined)}</p>
+      </div>)
+    }
     if(action.kind==='relation' || action.kind==='link'){
       const matches=(l:Edge|null)=>!!l && l.from===edge?.from && l.to===edge.to && l.key===edge.key
       if(edge && (action.kind==='relation' ? !matches(action.edge) && !matches(action.replacement):
@@ -222,7 +233,8 @@ export function Evidence({view,entity,edge}:{view:WorldView,entity:string,edge?:
     }
     if (action.kind==='author') {
       const refs = new Map(action.draft.edits.flatMap(({command:c},i)=>c.op==='create' ? [[c.ref,draftEntityId(rev,i)] as const] : []))
-      const edits = action.draft.edits.filter(({command:c})=>{
+      const edits = action.draft.edits.filter(({command:c},i)=>{
+        if(edge && relationId)return relationId===draftRelationId(rev,i)
         if(edge)return c.op==='assert' && 'target' in c && c.predicate===edge.key &&
           (refs.get(c.subject)??c.subject)===edge.from && (refs.get(c.target)??c.target)===edge.to
         const ids = c.op==='create' ? [c.ref] : [c.subject,c.holder,'target' in c ? c.target : null]

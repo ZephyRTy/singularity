@@ -7,6 +7,21 @@
     "ids": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "$ref": "#/definitions/id" } },
     "text": { "type": "string", "minLength": 1, "maxLength": 8192 },
     "scalar": { "type": ["string", "integer", "boolean"], "minimum": -9007199254740991, "maximum": 9007199254740991, "maxLength": 8192 },
+    "relationSchema": {
+      "type":"object","additionalProperties":false,"required":["parallel","attributes"],
+      "properties":{
+        "parallel":{"type":"boolean"},
+        "attributes":{"type":"array","maxItems":16,"items":{
+          "type":"object","additionalProperties":false,"required":["key","label","type"],
+          "properties":{
+            "key":{"type":"string","pattern":"^[a-zA-Z][a-zA-Z0-9_]{0,63}$"},
+            "label":{"type":"string","minLength":1,"maxLength":48},
+            "type":{"enum":["integer","string","boolean"]},
+            "minimum":{"type":"integer"},"maximum":{"type":"integer"}
+          }
+        }}
+      }
+    },
     "definitionsList": {
       "type":"array","minItems":1,"maxItems":32,
       "items":{
@@ -15,12 +30,12 @@
           "kind":{"enum":["entity","integer","boolean","string","relation"]},
           "key":{"type":"string","pattern":"^[a-zA-Z][a-zA-Z0-9_]{0,63}$"},
           "label":{"type":"string","minLength":1,"maxLength":48},
-          "subject":{"$ref":"#/definitions/id"},"target":{"$ref":"#/definitions/id"},"many":{"type":"boolean"}
+          "subject":{"$ref":"#/definitions/id"},"target":{"$ref":"#/definitions/id"},"many":{"type":"boolean"},"relation":{"$ref":"#/definitions/relationSchema"}
         },
         "oneOf":[
-          {"properties":{"kind":{"const":"entity"},"subject":false,"target":false,"many":false}},
+          {"properties":{"kind":{"const":"entity"},"subject":false,"target":false,"many":false,"relation":false}},
           {"properties":{"kind":{"const":"relation"}},"required":["subject","target","many"]},
-          {"properties":{"kind":{"enum":["integer","boolean","string"]},"target":false,"many":false},"required":["subject"]}
+          {"properties":{"kind":{"enum":["integer","boolean","string"]},"target":false,"many":false,"relation":false},"required":["subject"]}
         ]
       }
     },
@@ -106,9 +121,10 @@
             "op": { "const": "assert" }, "subject": { "$ref": "#/definitions/id" },
             "predicate": { "$ref": "#/definitions/id" }, "value": { "$ref": "#/definitions/scalar" },
             "target": { "$ref": "#/definitions/id" },
+            "attributes": { "type":"object", "maxProperties":16, "additionalProperties":{"$ref":"#/definitions/scalar"} },
             "holder": { "anyOf": [{ "type": "null" }, { "$ref": "#/definitions/id" }] }
           },
-          "oneOf": [{ "required": ["value"] }, { "required": ["target"] }]
+          "oneOf": [{ "required": ["value"],"properties":{"attributes":false,"target":false} }, { "required": ["target"],"properties":{"value":false} }]
         }
       ]
     },

@@ -3,13 +3,16 @@ import memory from '../../../docs/wdl/last-memory.json'
 import sword from '../../../docs/wdl/divine-sword.json'
 import sea from '../../../docs/reference/resonance.json'
 
-import type { Scalar, WorldView } from '../../contracts/src'
+import type { RelationSchema, Scalar, WorldView } from '../../contracts/src'
 export interface Model {
   wdlVersion: string
+  calculus?:import('../../contracts/src').Calculus
+  simulation?:import('../../contracts/src').Policy
+  relationTypes?:Record<string,RelationSchema>
   entityTypes: Record<string, { label: string }>
   predicates: Record<string, {
     label: string, subject: string[], target?: string[], derive?: unknown, cardinality: string
-    value?: { type: string, unit?: string, minimum?: number }
+    value?: { type: string, unit?: string, minimum?: number, maximum?:number }
   }>
   eventTypes: Record<string, {
     label: string, roles: Record<string, string[]>
@@ -33,6 +36,7 @@ export interface Template {
   model: Model
   actors: Actor[]
   links: [string, string, string][]
+  linkValues?: Record<string,Scalar>[]
   beliefs?: { id: string, holder: string, subject: string, key: string, value: number }[]
   // Only the host resolves these author-selected options to WDL context.
   choices?: Record<string, { label: string, options: { label: string, context: Record<string, Scalar> }[] }>
@@ -103,13 +107,16 @@ export const templates: Template[] = [
   }
 ]
 
+import {advanced} from './advanced'
+export const worldTemplates=[...templates,...advanced]
 export function templateFor(key: unknown): Template {
-  const template = templates.find(t => t.key === key)
+  const template = worldTemplates.find(t => t.key === key)
   if (!template) throw Error('E_TEMPLATE')
   return template
 }
 
 export function inputs(t: Template) {
+  if(t.model.simulation)return []
   return [
     ...t.actors.map(a => ({key:a.id, label:t.model.entityTypes[a.type]!.label + '名称 · ' + a.name, value:a.name})),
     ...t.actors.flatMap(a => Object.entries(a.values).flatMap(([key,value]) =>
@@ -159,7 +166,7 @@ export function localForms(view:WorldView) {
 
 // Derived and continuously supplied attributes are never base facts.
 export function managed(t:Template, key:string) {
-  return !!t.model.predicates[key]?.derive || Object.values(t.model.rules ?? {})
+  return t.model.calculus?.derived[key]!==undefined || !!t.model.predicates[key]?.derive || Object.values(t.model.rules ?? {})
     .some(r=>r.effect.property===key || r.effect.grant===key)
 }
 
@@ -169,6 +176,7 @@ export function extend(t:Template,definitions:Definition[]) {
   if (!definitions.length) return t
   const model=structuredClone(t.model)
   for (const d of definitions) {
+    if(d.kind==='relation' && d.relation)(model.relationTypes??={})[d.key]=d.relation
     if (d.kind==='entity') model.entityTypes[d.key]={label:d.label}
     else model.predicates[d.key]={label:d.label,subject:[d.subject],
       cardinality:d.kind==='relation' && d.many?'many':'one',
@@ -196,4 +204,12 @@ export function formatTick(c:Calendar,tick:number) {
   const value=c.zero || n<0?n:n+1
   const offset=tick-Math.floor(tick/c.span)*c.span
   return (c.name?c.name+' ':'第 ')+value+' '+c.unit+(offset?' +'+offset:'')
+}
+
+// Shared by the draft editor, local extraction and the conversation review.
+export function attributeLabel(model:Model,key:string,values?:Record<string,Scalar>){
+  return Object.entries(values??{}).map(([field,value])=>{
+    const label=model.relationTypes?.[key]?.attributes.find(f=>f.key===field)?.label??field
+    return ' · '+label+' '+(value===true?'是':value===false?'否':value)
+  }).join('')
 }

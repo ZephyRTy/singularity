@@ -1,3 +1,4 @@
+import {RelationDefinition,relationSchema} from './relations'
 import { useState } from 'react'
 import type {Action, Branch, Definition, EntryInfo, WorldView, When} from '@singularity/contracts'
 import {calendarWindow,formatTick,viewTemplate} from '../../../packages/templates/src'
@@ -31,7 +32,7 @@ export function timelineAction(view:WorldView,mode:string,data:FormData):Action{
     const kind=get('definition')
     const base={key:get('key'),label:get('label')}
     const subject=get('subject')
-    const d:Definition=kind==='entity'?{...base,kind}:kind==='relation'?{...base,kind,subject,target:get('object'),many:data.has('many')}:
+    const d:Definition=kind==='entity'?{...base,kind}:kind==='relation'?{...base,kind,subject,target:get('object'),many:data.has('many'),...relationSchema(data)}:
       {...base,kind:kind==='string'?'string':kind==='boolean'?'boolean':'integer',subject}
     return {kind:'define',definitions:[d]}
   }
@@ -47,6 +48,11 @@ export function DefinitionList({items}:{items?:Definition[]}){
   if(!items?.length)return null
   return <div className="definitions">{items.map(d=><div className="definitions-row" key={d.key}>
     <strong>新增{d.kind==='entity'?'类型':d.kind==='relation'?'关系':'属性'} · {d.label}（{d.key}）</strong>
+    {d.kind==='relation' && d.relation && <>
+      {d.relation.parallel && <span>允许相同端点的独立关系</span>}
+      {d.relation.attributes.map(f=><span key={f.key}>{f.label} · {f.key} · {f.type==='integer'?
+        '整数 '+(f.minimum??'不限')+' ～ '+(f.maximum??'不限'):f.type==='string'?'文字':'是非'}</span>)}
+    </>}
     {d.kind!=='entity' && <span>{d.subject} → {d.kind==='relation'?d.target+(d.many?' · 多值':' · 单值'):d.kind}</span>}
   </div>)}</div>
 }
@@ -77,7 +83,7 @@ export function TimeFields({view:v,mode,seed}:{view:WorldView,mode:string,seed?:
     <label>显示名称<input required maxLength={48} name="label" placeholder="如 国家"/></label>
     <label>英文标识<input name="key" required pattern="[a-zA-Z][a-zA-Z0-9_]{0,63}" placeholder="如 country"/></label>
     {kind!=='entity' && <label>主体类型<select name="subject">{types}</select></label>}
-    {kind==='relation' && <><label>目标类型<select name="object">{types}</select></label><label><input type="checkbox" name="many"/>允许多值</label></>}
+    {kind==='relation' && <><label>目标类型<select name="object">{types}</select></label><RelationDefinition/></>}
   </>
   const fixed=new Set(v.history.filter(r=>r.action.kind==='repair').map(r=>r.rev))
   const options=entries.map(e=><option key={e.id} value={e.id}>{e.tick===null?'待定':dateLabel(v,e.tick)} · {e.title}</option>)

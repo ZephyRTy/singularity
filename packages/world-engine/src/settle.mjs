@@ -1,28 +1,21 @@
 import { inspect, preview, unknown } from '../../../docs/wdl/reference.mjs'
+import { evaluate } from './attributes.ts'
+import { snapshot } from './snapshot.mjs'
 
-function snapshot(rows) {
-  const types = {}, values = {}, edges = {}
-  for (const r of rows) {
-    if (r.kind === 'entity') types[r.record_id] = r.type_key
-    if (r.kind !== 'fact' || r.holder_id != null) continue
-    const { type_key:key, subject_id:subject, target_id:target } = r
-    if (target != null) {
-      const pairs = edges[key] ??= []
-      pairs.push([subject,target])
-    } else {
-      const facts = values[subject] ??= {}
-      if (Object.hasOwn(facts,key)) throw Error('E_CONFLICT')
-      facts[key] = JSON.parse(r.payload)
-    }
-  }
-  return {types,values,edges}
+// Relation declarations belong to the host model. Keep the 0.2 evaluator input unchanged.
+function languageModel({relationTypes,simulation,calculus,...wdl}) {
+  if(wdl.wdlVersion==='0.3' && calculus)return {...wdl,wdlVersion:'0.2'}
+  if(calculus || simulation)throw Error('E_VERSION')
+  return wdl
 }
 
 // Project derived fields and persistent overlays without writing them to SQLite.
 /** @returns {import('../../contracts/src/index').Projection} */
 export function project(model, rows) {
-  const view = inspect(model, snapshot(rows))
-  const nodes = [], links = [], beliefs = []
+  const {wdl,relations} = snapshot(rows)
+  const view = inspect(languageModel(model), wdl)
+  const nodes = [], beliefs = []
+  const links = relations.map(({from,key,to})=>({from,key,to}))
   for (const r of rows) {
     if (r.kind === 'entity') {
       const values = {}
@@ -36,17 +29,17 @@ export function project(model, rows) {
     if (r.kind !== 'fact') continue
     if (r.holder_id != null) {
       beliefs.push({ id:r.record_id, subject:r.subject_id, holder:r.holder_id, key:r.type_key, value:JSON.parse(r.payload) })
-    } else if (r.target_id != null) {
-      links.push({ from:r.subject_id, key:r.type_key, to:r.target_id })
     }
   }
-  return { nodes, links, beliefs }
+  const base={ nodes, links, relations, beliefs }
+  return model.calculus?evaluate(model,base):base
 }
 
 export function settle(model, rows, command, tick, rootId) {
-  const {events,writes} = preview(model,snapshot(rows),command)
+  const {wdl} = snapshot(rows)
+  const {events,writes} = preview(languageModel(model),wdl,command)
   const eventId = id => id === 1 ? rootId : rootId + ':' + id
-  const prior=snapshot(rows).values
+  const prior=wdl.values
   const trace=writes.map(write=>{
     const subject=prior[write.subject]??={}
     const before=subject[write.predicate]??null

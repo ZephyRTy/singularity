@@ -137,3 +137,11 @@
 .local-world .ai-compose .model-check input { accent-color: var(--ms-btn-primary-bg); }
 .local-world .ai-compose > button { justify-self: end; }
 .local-world .graph-node .node-name { min-width: 0; }
+.sim-dialog fieldset { display:grid; gap:12px; padding:16px; margin:8px 0 16px; border:1px solid var(--ob-border); border-radius:8px; }
+.sim-dialog label, .sim-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.sim-dialog label select { flex:1; }
+.sim-dialog select, .sim-dialog input:not([type=checkbox]) { color:inherit; background:var(--ob-bg); padding:7px; border:1px solid var(--ob-border-strong); border-radius:5px; }
+.sim-dialog input:not([type=checkbox]) { width:95px; }
+.step-details, .step-details details[open] > div { display:grid; gap:6px; padding-block:6px; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.step-details summary, .sim-dialog summary { cursor:pointer; }
+.step-details .mono { opacity:0.8; font-size:11px; }

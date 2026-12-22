@@ -1,3 +1,5 @@
+import {validateStrategy} from '../../world-engine/src/propagate'
+import type {Step,Propagation} from '../../contracts/src'
 import Ajv, {type ErrorObject} from 'ajv'
 import schema from '../../../docs/agent/response.schema.json'
 import type { AuthorDraft } from '../../contracts/src'
@@ -79,7 +81,7 @@ export function storedAction(input: unknown): Action {
     fields(v,['kind','person','guild','belief'])
     return { kind:'revise', names:{lin:label(v.person),guild:label(v.guild)}, beliefs:{rumor:integer(v.belief)} }
   }
-  return action(input)
+  return action(input,false,true)
 }
 
 function record<T>(input: unknown, parse: (value:unknown) => T): Record<string,T> {
@@ -164,13 +166,60 @@ function definitions(input:unknown) {
   check(validDefinitions(input),'E_TYPE')
   for(const d of input){
     label(d.label)
+    if(d.kind==='relation' && d.relation){
+      const {parallel,attributes}=d.relation
+      check(!parallel || d.many,'E_TYPE')
+      const keys=new Set<string>()
+      for(const f of attributes){
+        label(f.label)
+        check(!keys.has(f.key) && !(f.key in Object.prototype) && f.key!=='prototype','E_TYPE')
+        keys.add(f.key)
+        if(f.type==='integer'){
+          const {minimum=Number.MIN_SAFE_INTEGER,maximum=Number.MAX_SAFE_INTEGER}=f
+          check(Number.isSafeInteger(minimum) && Number.isSafeInteger(maximum) && minimum<=maximum,'E_TYPE')
+        }else check(!('minimum' in f || 'maximum' in f),'E_TYPE')
+      }
+    }
     check(!['self','it','prototype'].includes(d.key) && !(d.key in Object.prototype),'E_TYPE')
   }
   return structuredClone(input)
 }
-function action(input: unknown, nested=false): Action {
+function action(input: unknown, nested=false,stored=false): Action {
   const v = dictionary(input)
   if (!nested) switch(v.kind){
+    case 'reweight':{
+      fields(v,['kind','changes'])
+      check(Array.isArray(v.changes) && v.changes.length>0 && v.changes.length<=100)
+      return {kind:v.kind,changes:v.changes.map(item=>{
+        const c=fields(item,['id','power'])
+        return {id:label(c.id),power:integer(c.power)}
+      })}
+    }
+    case 'step':{
+      fields(v,['kind','intents','strategy',...(stored?['seal',...(v.receipt?['receipt']:[])]:[])])
+      check(Array.isArray(v.intents) && v.intents.length>0 && v.intents.length<=100)
+      const intents=v.intents.map(item=>{
+        const i=fields(item,['actor','choice'])
+        return {actor:label(i.actor),choice:label(i.choice)}
+      }).sort((a,b)=>a.actor<b.actor?-1:a.actor>b.actor?1:0)
+      const strategy=structuredClone(v.strategy) as Propagation
+      validateStrategy(strategy)
+      const result:Step={kind:v.kind,intents,strategy}
+      if(stored){
+        if(v.receipt){
+          const r=fields(v.receipt,['mode','model','step','limit','requests','budget'])
+          const step=integer(r.step),limit=integer(r.limit),requests=integer(r.requests),budget=integer(r.budget)
+          check((r.mode==='script'||r.mode==='model') && typeof r.model==='string' && r.model.length<=150)
+          check(step>=1 && step<=limit && limit<=20 && requests<=budget && budget<=100)
+          check(r.mode==='script'?r.model==='' && requests===0:!!r.model && requests===step*intents.length)
+          result.receipt={mode:r.mode,model:r.model,step,limit,requests,budget}
+        }
+        const seal=fields(v.seal,['digest','draws'])
+        check(typeof seal.digest==='string' && /^[0-9a-f]{64}$/.test(seal.digest) && Array.isArray(seal.draws))
+        result.seal={digest:seal.digest,draws:seal.draws}
+      }
+      return result
+    }
     case 'repair': {
       fields(v,['kind','from','to','winners'])
       check(Array.isArray(v.winners) && v.winners.length<=256 && new Set(v.winners).size===v.winners.length)
@@ -199,7 +248,7 @@ function action(input: unknown, nested=false): Action {
     case 'date': {
       fields(v,['kind','tick','edit',...(Object.hasOwn(v,'until')?['until']:[])])
       const edit=action(v.edit,true)
-      check(edit.kind==='author'||edit.kind==='remove'||edit.kind==='relation'||edit.kind==='add'||edit.kind==='link'||edit.kind==='act')
+      check(edit.kind==='author'||edit.kind==='remove'||edit.kind==='relation'||edit.kind==='relationEdit'||edit.kind==='add'||edit.kind==='link'||edit.kind==='act')
       if(v.until!==undefined){
         const until=fields(v.until,['ref','index'])
         const index=integer(until.index)
@@ -221,6 +270,14 @@ function action(input: unknown, nested=false): Action {
     case 'remove':
       fields(v,['kind','entity'])
       return {kind:'remove',entity:label(v.entity)}
+    case 'relationEdit': {
+      fields(v,['kind','edge','id','attributes'])
+      const attributes=v.attributes===null?null:record(v.attributes,x=>{
+        check(typeof x==='boolean'||typeof x==='string'||(typeof x==='number' && Number.isSafeInteger(x)),'E_TYPE')
+        return x
+      })
+      return {kind:v.kind,id:label(v.id),edge:edge(v.edge),attributes}
+    }
     case 'relation':
       fields(v,['kind','edge','replacement'])
       return {kind:'relation',edge:edge(v.edge),replacement:v.replacement===null ? null : edge(v.replacement)}
@@ -256,7 +313,7 @@ function action(input: unknown, nested=false): Action {
   }
 }
 
-export function change(input: unknown): Change {
+export function change(input: unknown,stored=false): Change {
   const v = fields(input,['world','branch','rev','action'])
-  return {world:id(v.world),branch:branch(v.branch),rev:id(v.rev),action:action(v.action)}
+  return {world:id(v.world),branch:branch(v.branch),rev:id(v.rev),action:action(v.action,false,stored)}
 }

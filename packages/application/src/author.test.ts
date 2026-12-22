@@ -28,7 +28,7 @@ it('reviews, rejects and replays prose without mutating the graph, facts, events
     expect(()=>db.preview({...request,action:bad})).toThrow('E_INPUT')
   }
   const p=db.preview(request)
-  expect(p.next).toEqual({nodes:v.nodes,links:v.links,beliefs:v.beliefs})
+  expect(p.next).toEqual({nodes:v.nodes,links:v.links,relations:v.relations,beliefs:v.beliefs})
   db.reject(p.id)
   expect(db.read({world:v.world,branch:'canon'})).toEqual(v)
   const approval=db.preview(request)

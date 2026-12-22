@@ -5,15 +5,18 @@ import { check, tick } from './input'
 import { calculate, initial } from './operations'
 
 type Step={id:string,at:number,edit:BaseAction,until?:{ref:string,index:number}}
-export type Program=Timeline & {steps:Step[],seeded:boolean}
+export type Program=Timeline & {steps:Step[],seeded:boolean,origin:string}
 
 function title(t:Template,a:BaseAction){
   switch(a.kind){
+    case 'step': return '整步推演'
+    case 'reweight': return '调整票权'
     case 'add': return '新增 '+a.name
     case 'act': return t.model.actions[a.action]?.label ?? a.action
     case 'author': return a.text.slice(0,48)
     case 'remove':return '移除实体'
     case 'repair':return '修复重复实体'
+    case 'relationEdit':return a.attributes?'修改关系属性':'结束关系'
     case 'relation':return '修订关系'
     case 'revise':return '修订档案'
     case 'manuscript':return '文字手稿'
@@ -22,9 +25,11 @@ function title(t:Template,a:BaseAction){
 }
 function subjects(a:BaseAction,id:string):string[]{
   switch(a.kind){
+    case 'step':return a.intents.map(i=>i.actor)
     case 'add':return ['n-'+id]
     case 'remove':return [a.entity]
     case 'act':return Object.values(a.args).filter((x):x is string=>typeof x==='string')
+    case 'relationEdit':return [a.edge.from,a.edge.to]
     case 'relation':return [a.edge.from,a.edge.to,...(a.replacement?[a.replacement.from,a.replacement.to]:[])]
     case 'link':case 'repair':return [a.from,a.to]
     case 'revise':return Object.keys(a.names)
@@ -119,7 +124,7 @@ export function program(t:Template,history:Revision[],rev:string):Program{
       continue
     }
     if(a.kind==='move'){
-      check(all.get(a.ref)?.action.kind!=='repair','E_HISTORY_IMPACT')
+      check(!['step','reweight','repair'].includes(all.get(a.ref)?.action.kind??''),'E_HISTORY_IMPACT')
       const e=entries.find(e=>e.id===a.ref)
       check(e,'E_REF')
       e.when=a.when
@@ -135,7 +140,7 @@ export function program(t:Template,history:Revision[],rev:string):Program{
     const at=a.kind==='date'?a.tick:r.tick
     steps.push({id,at,edit,until:a.kind==='date'?a.until:undefined})
     entries.push({id,title:title(t,edit),text:edit.kind==='author'?edit.text:'',when:{kind:'exact',tick:at},tick:at,
-      end:null,subjects:subjects(edit,id),category:edit.kind==='act'?'event':'edit'})
+      end:null,subjects:subjects(edit,id),category:edit.kind==='act'||edit.kind==='step'?'event':'edit'})
   }
   resolve(entries)
   const clock=all.get(rev)!.tick
@@ -157,7 +162,7 @@ export function program(t:Template,history:Revision[],rev:string):Program{
   // End boundaries are exclusive. Apply them before ordinary commands at that tick.
   steps=[...ends,...steps].sort((a,b)=>a.at-b.at)
   entries.sort((a,b)=>(a.tick??Infinity)-(b.tick??Infinity))
-  return {entries,steps,clock,seeded,calendar,definitions}
+  return {origin:chain[0]!.rev,entries,steps,clock,seeded,calendar,definitions}
 }
 
 export function active(rows:Row[],at:number){
@@ -171,13 +176,13 @@ export function replay(t:Template,seed:Seed,p:Program){
   let seeded=false
   function init(){
     if(seeded||!p.seeded)return
-    for(const row of initial(t,seed))records.set(row.record_id,row)
+    for(const row of initial(t,seed,p.origin))records.set(row.record_id,row)
     seeded=true
   }
   for(const s of p.steps){
     if(s.at>=0)init()
     const rows=active([...records.values()],s.at)
-    const result=calculate(t,rows,s.edit,s.id,s.edit.kind==='act'?tick(s.at-1):s.at)
+    const result=calculate(t,rows,s.edit,s.id,s.edit.kind==='act'||s.edit.kind==='step'||s.edit.kind==='reweight'?tick(s.at-1):s.at)
     for(const r of result.changes)records.set(r.record_id,r)
   }
   init()

@@ -64,14 +64,16 @@ export function resolve(view:WorldView,draft:AuthorDraft,choices:IdentityChoices
     aliases.set(c.ref,id)
     impact.push('复用 · '+c.name+' → '+id)
   }
+  const versioned=new Set(view.timeline?.definitions.filter(d=>d.kind==='relation' && d.relation).map(d=>d.key))
   const map=(ref:string)=>aliases.get(ref)??ref
   for(const [i,edit] of draft.edits.entries()){
     const c=edit.command
     if(c.op==='create' && aliases.has(c.ref))continue
     const command=c.op==='create'?c:{...c,subject:map(c.subject),holder:c.holder===null?null:map(c.holder),
       ...('target' in c?{target:map(c.target)}:{})}
-    if(command.op==='assert' && 'target' in command && view.links.some(l=>l.from===command.subject &&
-      l.key===command.predicate && l.to===command.target)){
+    if(command.op==='assert' && 'target' in command && !('attributes' in command) &&
+      !versioned.has(command.predicate) &&
+      view.links.some(l=>l.from===command.subject && l.key===command.predicate && l.to===command.target)){
       impact.push('关系已存在 · '+command.predicate)
       continue
     }

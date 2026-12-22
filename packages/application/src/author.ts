@@ -1,7 +1,8 @@
 import type { AuthorAction } from '../../contracts/src'
-import { draftEntityId } from '../../contracts/src'
+import { draftEntityId, draftRelationId } from '../../contracts/src'
 import type { Row } from '../../storage/src/database'
 import { managed, templateFor, type Template } from '../../templates/src'
+import {attributes} from './relations'
 import { check } from './input'
 
 // A draft is a same-tick correction. Resolve references within this revision
@@ -43,17 +44,20 @@ export function authorChanges(t:Template, rows:Row[], action:AuthorAction, rev:s
       check(spec.target && holder===null,'E_TYPE')
       const target = resolve(c.target,spec.target)
       check(target!==subject,'E_REF')
+      const schema=t.model.relationTypes?.[key]
+      check(schema || !c.attributes,'E_TYPE')
+      if(schema)fact.relation={id:draftRelationId(rev,index),sourceRev:rev,attributes:attributes(schema,c.attributes??{})}
       check(![...rows,...changes].some(r=>r.kind==='fact' && r.subject_id===subject && r.type_key===key &&
-        (spec.cardinality==='one' || r.target_id===target)),'E_CONFLICT')
+        (spec.cardinality==='one' || (!schema?.parallel && r.target_id===target))),'E_CONFLICT')
       changes.push({...fact,target_id:target})
       continue
     }
     check(spec.value && spec.cardinality==='one','E_TYPE')
     check(!managed(t,key),'E_PROTECTED')
     const value = c.value
-    if (spec.value.type==='integer') {
+    if (spec.value.type==='integer'||spec.value.type==='number') {
       check(typeof value==='number' && Number.isSafeInteger(value) &&
-        value >= (spec.value.minimum ?? Number.MIN_SAFE_INTEGER),'E_TYPE')
+        value >= (spec.value.minimum ?? Number.MIN_SAFE_INTEGER) && value <= (spec.value.maximum??Number.MAX_SAFE_INTEGER),'E_TYPE')
     } else if (spec.value.type==='string') check(typeof value==='string' && value.trim() && value.length<=8192,'E_TYPE')
     else check(spec.value.type==='boolean' && typeof value==='boolean','E_TYPE')
     const slot = JSON.stringify([subject,key,holder])

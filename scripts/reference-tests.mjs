@@ -4,6 +4,7 @@ import { spec } from 'node:test/reporters'
 const suite = run({ files: [
   'docs/reference/model.test.mjs',
   'docs/wdl/wdl.test.mjs',
+  'docs/wdl/attributes.test.mjs',
   'docs/agent/contract.test.mjs'
 ] })
 suite.on('test:fail', () => { process.exitCode = 1 })

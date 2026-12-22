@@ -29,6 +29,7 @@ const desktop: DesktopAPI = {
     status: () => ipcRenderer.invoke('agent:status'),
     connect: options => ipcRenderer.invoke('agent:connect',options),
     disconnect: () => ipcRenderer.invoke('agent:disconnect'),
+    runSimulation: request => ipcRenderer.invoke('agent:runSimulation',request),
     compose: request => ipcRenderer.invoke('agent:compose',request),
     cancel: () => ipcRenderer.invoke('agent:cancel'),
     usage: () => ipcRenderer.invoke('agent:usage')

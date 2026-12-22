@@ -1,6 +1,6 @@
 import type { RepairPair, RepairReport, WorldView } from '../../../contracts/src'
 import type { Row } from '../../../storage/src/database'
-import { managed, templateFor, type Template } from '../../../templates/src'
+import { attributeLabel, managed, templateFor, type Template } from '../../../templates/src'
 import { check } from '../input'
 
 const touches=(r:Row,id:string)=>r.subject_id===id || r.target_id===id || r.holder_id===id
@@ -27,7 +27,7 @@ export function planRepair(t:Template,rows:Row[],{from,to}:RepairPair){
   function describe(r:Row){
     const spec=t.model.predicates[r.type_key]!
     const value=r.target_id?node(r.target_id):String(JSON.parse(r.payload!))+(spec.value?.unit??'')
-    return (r.holder_id?node(r.holder_id)+' 认为 ':'')+node(r.subject_id!)+' · '+spec.label+' → '+value
+    return (r.holder_id?node(r.holder_id)+' 认为 ':'')+node(r.subject_id!)+' · '+spec.label+' → '+value+attributeLabel(t.model,r.type_key,r.relation?.attributes)
   }
   const map=(key?:string|null)=>key===from?to:key
   const groups=new Map<string,{old:Row,next:Row}[]>()
@@ -39,7 +39,9 @@ export function planRepair(t:Template,rows:Row[],{from,to}:RepairPair){
       if(old.event_id || managed(t,old.type_key) || (!old.holder_id && !old.target_id && Object.hasOwn(base,old.type_key)))
         blocked.add('涉及模板状态、余额或事件记录 · '+describe(old))
     }
-    const slot=JSON.stringify([next.subject_id,next.type_key,next.holder_id,spec.cardinality==='one'?null:next.target_id])
+    const instance=t.model.relationTypes?.[old.type_key]?.parallel?old.relation?.id:null
+    const slot=JSON.stringify([instance,next.subject_id,next.type_key,next.holder_id,
+      spec.cardinality==='one'?null:next.target_id])
     const group=groups.get(slot)??[]
     group.push({old,next})
     groups.set(slot,group)
@@ -50,6 +52,10 @@ export function planRepair(t:Template,rows:Row[],{from,to}:RepairPair){
   const choices:{old:Row,next:Row}[][]=[]
   for(const group of groups.values()){
     if(!group.some(g=>touches(g.old,from)))continue
+    if(group.length>1 && group.some(g=>g.old.relation)){
+      blocked.add('独立关系不可自动合并，请先核对并结束冲突关系 · '+describe(group[0]!.old))
+      continue
+    }
     const values=new Set(group.map(g=>JSON.stringify([g.next.target_id,g.next.payload])))
     if(values.size>1){
       report.conflicts.push(group.map(g=>({id:g.old.record_id,label:describe(g.old)})))
@@ -79,7 +85,8 @@ export function planRepair(t:Template,rows:Row[],{from,to}:RepairPair){
       }
       if(touches(winner.old,from))add.push(winner.next)
     }
-    const insert=add.map((row,i):Row=>({...row,record_id:'m'+i+'-'+rev,valid_from:tick,valid_to:null}))
+    const insert=add.map((row,i):Row=>({...row,record_id:'m'+i+'-'+rev,valid_from:tick,valid_to:null,
+      ...(row.relation?{relation:{...row.relation,sourceRev:rev}}:{})}))
     return {end,insert,impact}
   }
   return {report,resolve}

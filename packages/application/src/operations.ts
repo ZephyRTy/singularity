@@ -1,3 +1,5 @@
+import {resolveStep} from './step'
+import {close,editRelation} from './relations'
 import { authorChanges } from './author'
 import { planRepair } from './creation/repair'
 import type { BaseAction as Action, Projection, Seed, WorldEvent } from '../../contracts/src'
@@ -12,18 +14,21 @@ function entity(id:string, type:string, name:string, tick:number): Row {
   return {record_id:id, type_key:type, kind:'entity', valid_from:tick, payload:json({name})}
 }
 
-export function initial(t: Template, seed: Seed) {
+export function initial(t: Template, seed: Seed,origin?:string) {
   const values = seed.fields!
   const rows: Row[] = []
   for (const a of t.actors) {
-    rows.push(entity(a.id,a.type,String(values[a.id]),0))
+    rows.push(entity(a.id,a.type,String(values[a.id]??a.name),0))
     for (const [key,base] of Object.entries(a.values)) {
       rows.push({kind:'fact', record_id:'base-'+a.id+'-'+key, type_key:key,
         subject_id:a.id, valid_from:0, payload:json(values[a.id+'.'+key] ?? base)})
     }
   }
-  for (const [from,key,to] of t.links) {
-    rows.push({kind:'fact',record_id:'link-'+rows.length,subject_id:from,target_id:to,type_key:key,valid_from:0})
+  for (const [i,[from,key,to]] of t.links.entries()) {
+    const schema=t.model.relationTypes?.[key]
+    check(!schema||origin,'E_REVISION')
+    const relation=schema?{id:'seed-'+i,attributes:t.linkValues?.[i]??{},sourceRev:origin!}:undefined
+    rows.push({kind:'fact',record_id:'link-'+rows.length,subject_id:from,target_id:to,type_key:key,valid_from:0,...(relation?{relation}:{})})
   }
   for (const b of t.beliefs ?? []) {
     rows.push({kind:'fact',record_id:b.id,subject_id:b.subject,holder_id:b.holder,type_key:b.key,
@@ -39,18 +44,11 @@ export function eventsOf(rows: Row[],order:{id:string}[]=[]): WorldEvent[] {
     const p = JSON.parse(r.payload!)
     // Old transfer event payloads used inline arguments.
     return {id:r.record_id,tick:r.valid_from,type:r.type_key,seq:p.seq ?? 1,
-      writes:p.writes??[],args:p.args ?? {from:p.from,to:p.to,amount:p.amount},cause:p.cause ?? null,rule:p.rule ?? null}
+      ...(p.step?{step:p.step}:{}),writes:p.writes??[],args:p.args ?? {from:p.from,to:p.to,amount:p.amount},cause:p.cause ?? null,rule:p.rule ?? null}
   }).sort((a,b) => a.tick - b.tick || at(a.id)-at(b.id) || a.seq - b.seq)
 }
 
-// Close earlier intervals. For a correction at the same tick, suppress the
-// row only in the new revision without creating an empty interval.
-function close(row:Row,tick:number):Row {
-  return row.valid_from<tick ? {...row,valid_to:tick} :
-    {kind:'tombstone',record_id:row.record_id,type_key:row.type_key,valid_from:tick}
-}
-
-function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'|'repair'}>, id:string, tick:number): Row[] {
+function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'|'repair'|'step'}>, id:string, tick:number): Row[] {
   // The revision retains the prose. It introduces no facts or events.
   if (action.kind === 'manuscript') return []
   if (action.kind === 'author') return authorChanges(t,rows,action,id,tick)
@@ -61,13 +59,31 @@ function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'|'repai
     return rows.filter(r=>r.record_id===key || (r.kind==='fact' &&
       [r.subject_id,r.target_id,r.holder_id].includes(key))).map(r=>close(r,tick))
   }
+  if(action.kind==='reweight'){
+    check(t.key==='northern-alliance' && new Set(action.changes.map(c=>c.id)).size===action.changes.length,'E_CONFLICT')
+    const edits=action.changes.flatMap(({id:rid,power},i)=>{
+      const row=rows.find(r=>r.relation?.id===rid)
+      check(row?.relation && row.subject_id && row.target_id,'E_REF')
+      if(row.relation.attributes.votingPower===power)return []
+      const pair=editRelation(rows,t.model.relationTypes?.[row.type_key],{kind:'relationEdit',id:rid,
+        edge:{from:row.subject_id,key:row.type_key,to:row.target_id},
+        attributes:{...row.relation.attributes,votingPower:power}},id,tick)
+      pair[1]!.record_id+='-'+i
+      return pair
+    })
+    check(edits.length,'E_NO_CHANGE')
+    return edits
+  }
+  if(action.kind==='relationEdit')return editRelation(rows,t.model.relationTypes?.[action.edge.key],action,id,tick)
   if (action.kind==='relation') {
+    check(!t.model.relationTypes?.[action.edge.key],'E_ACCESS')
     const old = rows.find(r=>r.kind==='fact' && r.holder_id==null && r.type_key===action.edge.key &&
       r.subject_id===action.edge.from && r.target_id===action.edge.to)
     check(old,'E_REF')
     const changes = [close(old,tick)]
     if (action.replacement) {
       const {from,to,key} = action.replacement
+      check(!t.model.relationTypes?.[key],'E_ACCESS')
       check(from!==to,'E_REF')
       check(Object.hasOwn(t.model.predicates,key),'E_TYPE')
       const spec = t.model.predicates[key]!
@@ -102,8 +118,13 @@ function author(t:Template, rows:Row[], action:Exclude<Action,{kind:'act'|'repai
 export function calculate(t:Template, rows:Row[], action:Action, id:string, base:number) {
   let changes:Row[]
   let impact:string[]|undefined
-  const tick = action.kind === 'act' ? base + 1 : base
-  if(action.kind==='repair'){
+  let seal:import('../../contracts/src').Step['seal']
+  const tick = action.kind === 'act'||action.kind==='step'||action.kind==='reweight' ? base + 1 : base
+  if(action.kind==='step'){
+    const result=resolveStep(t,rows,project(t.model,rows),action,id,tick)
+    changes=result.changes
+    seal=result.seal
+  }else if(action.kind==='repair'){
     const result=planRepair(t,rows,action).resolve(action.winners,id,tick)
     changes=[...result.end.map(r=>close(r,tick)),...result.insert]
     impact=result.impact
@@ -120,11 +141,12 @@ export function calculate(t:Template, rows:Row[], action:Action, id:string, base
   } else {
     changes = author(t,rows,action,id,tick)
   }
+  for(const r of changes)if(r.target_id && r.valid_to==null)r.last_changed_rev=id
   const merged = new Map(rows.map(r => [r.record_id,r]))
   for (const r of changes) {
     if (r.kind==='tombstone' || r.valid_to === tick) merged.delete(r.record_id)
     else merged.set(r.record_id,r)
   }
   const next:Projection = project(t.model,[...merged.values()])
-  return {changes,next,tick,events:eventsOf(changes),impact}
+  return {changes,next,tick,events:eventsOf(changes),impact,...(seal?{seal}:{})}
 }

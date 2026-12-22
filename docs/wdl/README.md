@@ -1,5 +1,7 @@
 # Singularity 世界定义语言 WDL 0.2
 
+本文保留原版语言和参考解释器。WDL 0.3 的扩展使用[独立属性 Schema](attributes.schema.json)。详见[引擎实现和表达式示例](../m3-runtime.md)。
+
 设计草案 · [系统架构](../architecture.md) · [模型 JSON Schema](model.schema.json) · [弑神之剑](divine-sword.json) · [最后的记忆](last-memory.json) · [语义参考](reference.mjs) · [测试](wdl.test.mjs)
 
 WDL 描述一类世界可以有哪些事物，哪些结论能从事实算出，哪些行为会改变事实，以及变化会引发什么后果。作者可以只用自然语言创作。Agent 把原话翻译为候选定义，编辑器把定义还原为可读规则和反例，世界内核负责执行。

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentAPI, AuthorAction, BoundDraft, Cursor, SourceOptions, SourceQuery, SourceRef, WorldView } from '../../../contracts/src'
-import { viewTemplate } from '../../../templates/src'
+import { attributeLabel, viewTemplate } from '../../../templates/src'
 import { change, check, fields, id } from '../input'
 import { modelFor } from '../timeline'
 import {snapshot,type CreationWorld} from './workspace'
@@ -55,7 +55,7 @@ function options(view:WorldView,source:Manuscript):SourceOptions {
     const category=c.op==='create'?model.entityTypes[c.type]!.label:undefined
     const label=c.op==='create'?category+' · '+c.name:
       (c.holder?names.get(c.holder)+'认为 ':'')+names.get(c.subject)+' · '+model.predicates[c.predicate]!.label+
-      ' → '+('target' in c?names.get(c.target):String(c.value))
+      ' → '+('target' in c?names.get(c.target)+attributeLabel(model,c.predicate,c.attributes):String(c.value))
     rows.get(group)!.items.push({index,label,category})
     if(category && /^(国家|王国|公国|帝国|国度)$/.test(category))countries.push(index)
     if(politics && c.op==='assert' && !c.subject.startsWith('@') && !c.holder &&

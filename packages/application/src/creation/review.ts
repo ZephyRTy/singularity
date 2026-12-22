@@ -3,7 +3,7 @@ import type {
   AuthorAction,AuthorEdit,Branch,Cursor,Definition,DisplayKey,IdentityChoices,
   ReviewApproval,ReviewCard,ReviewKey,ReviewUpdate,WorldView,MaterialQuery,CreationIdea,IdeaHint
 } from '../../../contracts/src'
-import {viewTemplate} from '../../../templates/src'
+import {attributeLabel,viewTemplate} from '../../../templates/src'
 import {branch,check,fields,id,storedAction,type Amendment} from '../input'
 import {modelFor} from '../timeline'
 import type {CreationStore} from '../../../storage/src/creation'
@@ -41,7 +41,7 @@ function describe(view:WorldView,s:State){
   return (c:AuthorEdit['command'])=>c.op==='create'?
     '新增'+(model.entityTypes[c.type]?.label??c.type)+' · '+c.name:
     (c.holder?name(c.holder)+'认为 ':'')+name(c.subject)+' · '+(model.predicates[c.predicate]?.label??c.predicate)+
-    ' → '+('target' in c?name(c.target):String(c.value))
+    ' → '+('target' in c?name(c.target)+attributeLabel(model,c.predicate,c.attributes):String(c.value))
 }
 
 // Selection, identity bindings and evidence never come from a renderer-supplied Change.
@@ -81,7 +81,7 @@ function amendState(view:WorldView,s:State,turn:Turn,patch:Amendment,source:stri
     check(origin==='source'||origin==='manuscript','E_EVIDENCE')
     for(const e of copy.evidence){
       check(e.messageId===origin && (origin==='source'?source:patch.text).includes(e.quote),'E_EVIDENCE')
-      check(!('value' in copy.command) || !ideasFor(e.quote,'作者原文').length,'E_EVIDENCE')
+      check(!('value' in copy.command || 'attributes' in copy.command) || !ideasFor(e.quote,'作者原文').length,'E_EVIDENCE')
       e.messageId='source'
     }
     for(const ref of references(copy.command)){

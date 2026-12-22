@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { draftEntityId } from '@singularity/contracts'
+import {RelationDetails,displayAttribute} from './relations'
+import {StepDetails} from './simulation'
 import { Evidence } from './author'
 import type { Projection, Proposal, Revision, Scalar, WorldView } from '@singularity/contracts'
 import { formatTick, viewTemplate, type Template } from '../../../packages/templates/src'
@@ -21,10 +23,11 @@ export function describe(t:Template,a:Revision['action']):string {
   if(a.kind==='move')return '调整时间'
   if(a.kind==='define')return '扩展世界模型'
   if (a.kind==='manuscript') return '文字手稿'
+  if (a.kind==='relationEdit') return a.attributes?'修改关系属性':'结束关系'
   if (a.kind==='relation') return a.replacement ? '修改关系' : '撤销关系'
   if (a.kind==='remove') return '删除实体'
   if (a.kind==='repair') return '修复重复实体'
-  if (a.kind !== 'act') return {author:'批量建档',create:'建档',revise:'修订',add:'新增实体',link:'建立关联'}[a.kind]
+  if (a.kind !== 'act') return {step:'整步推演',reweight:'调整票权',author:'批量建档',create:'建档',revise:'修订',add:'新增实体',link:'建立关联'}[a.kind]
   const action = t.model.actions[a.action]!
   const unit = t.model.eventTypes[action.emit]!.fields.amount?.unit
   const option = a.option === undefined ? '' : t.choices?.[a.action]?.options[a.option]?.label
@@ -37,7 +40,7 @@ export function Changes({view,review}:{view:WorldView,review:Proposal}) {
   for (const n of view.nodes) if (!review.next.nodes.some(next=>next.id===n.id)) {
     diff.push('删除实体 · '+n.name+(view.nodes.some(o=>o.id!==n.id && o.name===n.name)?' · '+n.id.slice(0,9):'')+'（含当前属性）')
   }
-  for (const l of view.links) if (!review.next.links.some(o=>o.from===l.from && o.to===l.to && l.key===o.key)) {
+  for (const l of view.links) if (!t.model.relationTypes?.[l.key] && !review.next.links.some(o=>o.from===l.from && o.to===l.to && l.key===o.key)) {
     diff.push('撤销关系 · '+nodeName(view,l.from)+' → '+t.model.predicates[l.key]!.label+' → '+nodeName(view,l.to))
   }
   for (const b of view.beliefs) if (!review.next.beliefs.some(o=>o.id===b.id) &&
@@ -52,7 +55,12 @@ export function Changes({view,review}:{view:WorldView,review:Proposal}) {
       const prev = old?.values[k]
       if (v===prev || (!old && v===null)) continue
       const spec = t.model.predicates[k]!
-      diff.push(n.name+' · '+spec.label+(spec.derive?'（派生）':'')+'　'+displayValue(t,k,prev??null)+' → '+displayValue(t,k,v))
+      diff.push(n.name+' · '+spec.label+(spec.derive||t.model.calculus?.derived[k]!==undefined?'（派生）':'')+'　'+displayValue(t,k,prev??null)+' → '+displayValue(t,k,v))
+      const explanation=review.next.explanations?.[n.id]?.[k]
+      const previous=view.explanations?.[n.id]?.[k]
+      if(previous?.lines.length)diff.push('原修正与依据 · '+previous.lines.join('，'))
+      if(explanation && (previous?.lines.length||explanation.lines.length))
+        diff.push('原始值 '+displayValue(t,k,explanation.raw)+(explanation.lines.length?' · '+explanation.lines.join('，'):' · 无修正'))
     }
   }
   for (const b of review.next.beliefs) {
@@ -61,12 +69,28 @@ export function Changes({view,review}:{view:WorldView,review:Proposal}) {
       t.model.predicates[b.key]!.label+'　'+displayValue(t,b.key,prev?.value??null)+' → '+displayValue(t,b.key,b.value))
   }
   for (const l of review.next.links) {
-    if (!view.links.some(o=>l.from===o.from && l.to===o.to && l.key===o.key)) {
+    if (!t.model.relationTypes?.[l.key] && !view.links.some(o=>l.from===o.from && l.to===o.to && l.key===o.key)) {
       diff.push(nodeName(review.next,l.from)+' → '+t.model.predicates[l.key]!.label+' → '+nodeName(review.next,l.to))
     }
   }
+  const before=new Map(view.relations?.map(r=>[r.id,r]))
+  const after=new Map(review.next.relations?.map(r=>[r.id,r]))
+  for(const id of new Set([...before.keys(),...after.keys()])){
+    const old=before.get(id),next=after.get(id),r=(next??old)!
+    const schema=t.model.relationTypes?.[r.key]
+    if(!schema || old?.versionId===next?.versionId)continue
+    const label=(p:Projection,edge:typeof r)=>nodeName(p,edge.from)+' → '+t.model.predicates[edge.key]!.label+' → '+nodeName(p,edge.to)
+    const lines=schema.attributes.filter(f=>old?.attributes[f.key]!==next?.attributes[f.key])
+      .map(f=>f.label+' '+displayAttribute(old?.attributes[f.key])+' → '+displayAttribute(next?.attributes[f.key]))
+    const prior=old?label(view,old):''
+    const current=next?label(review.next,next):''
+    const title=!old?'建立关系 · '+current:!next?'结束关系 · '+prior:
+      prior===current?current:prior+' 改为 '+current
+    diff.push([title,id.slice(0,10),...lines].join(' · '))
+  }
   return <div className="local-diff">
     {diff.map((line,i)=><span key={i}>{line}</span>)}
+    {review.events.map(e=>e.step && <StepDetails key={e.id} log={e.step} p={review.next}/>)}
     {review.events.length>0 && <strong>事件　{review.events.map(e=>t.model.eventTypes[e.type]!.label).join(' → ')}</strong>}
   </div>
 }
@@ -75,7 +99,8 @@ const edgeKey=(from:string,k:string,to:string)=>JSON.stringify([from,k,to])
 
 export function EventLog({view,preview,selected,close}:Panel & {close:()=>void}) {
   const p = preview?.next ?? view
-  const edge=p.links.find(l=>edgeKey(l.from,l.key,l.to)===selected)
+  const relation=p.relations?.find(r=>r.id===selected)
+  const edge=relation??p.links.find(l=>edgeKey(l.from,l.key,l.to)===selected)
   const node = p.nodes.find(n => n.id === selected)
   const t = viewTemplate(view)
   const events = [...(preview?.events ?? []),...view.events.slice().sort((a,b)=>b.tick-a.tick)]
@@ -93,7 +118,8 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
           {t.links.some(([from,key,to])=>edge.from===from && key===edge.key && to===edge.to) && view.tick>=0 &&
             <p>起点档案 · {t.name}</p>}
         </section>
-        <Evidence view={view} entity={edge.from} edge={edge}/>
+        {relation && <RelationDetails view={view} relation={relation}/>}
+        <Evidence view={view} entity={edge.from} edge={edge} relationId={t.model.relationTypes?.[edge.key]?relation?.id:undefined}/>
       </>}
       {node && <>
         <section className="drawer-section">
@@ -102,14 +128,23 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
           </span>
           <strong>{preview ? '待审预览' : '客观事实'}</strong>
           {Object.entries(node.values).map(([key,value]) => <div className="kv-row" key={key}>
-            <span className="kv-key">{t.model.predicates[key]!.label}{t.model.predicates[key]!.derive ? '（派生）' : ''}</span>
+            <span className="kv-key">{t.model.predicates[key]!.label}{t.model.predicates[key]!.derive||t.model.calculus?.derived[key]!==undefined ? '（派生）' : ''}</span>
             <span className="kv-val">{displayValue(t,key,value)}</span>
           </div>)}
-          {p.links.filter(l=>l.from===node.id || l.to===node.id).map(l=>
-            <div key={[l.from,l.key,l.to].join('/')}>{nodeName(p,l.from)} → {t.model.predicates[l.key]!.label} → {nodeName(p,l.to)}</div>)}
+          {Object.entries(p.explanations?.[node.id]??{}).map(([key,e])=>e.lines.length>0 &&
+            <details key={key}><summary>{t.model.predicates[key]?.label} · 原始值 {displayValue(t,key,e.raw)} · 生效值 {displayValue(t,key,e.effective)}</summary>
+              {e.lines.map((line,i)=><div key={i}>{line}</div>)}</details>)}
+          {p.links.filter(l=>l.from===node.id || l.to===node.id).map((l,i)=>
+            <div key={i}>{nodeName(p,l.from)} → {t.model.predicates[l.key]!.label} → {nodeName(p,l.to)}</div>)}
           {p.beliefs.filter(b=>b.subject===node.id).map(b=>
             <div key={b.id} className="local-belief">{nodeName(p,b.holder)}认为其{t.model.predicates[b.key]!.label}为 {displayValue(t,b.key,b.value)}</div>)}
         </section>
+        {view.relationHistory?.some(r=>(r.from===node.id||r.to===node.id) && r.validTo!==null) &&
+          <details className="drawer-section"><summary>过往关系</summary>
+            {view.relationHistory.filter(r=>(r.from===node.id||r.to===node.id) && r.validTo!==null)
+              .map(r=><div key={r.versionId}><strong>{nodeName(view,r.from)} → {t.model.predicates[r.key]?.label} → {nodeName(view,r.to)}</strong>
+                <RelationDetails view={view} relation={r}/></div>)}
+          </details>}
         <Evidence view={view} entity={node.id}/>
         <strong>事件与因果 · {events.length}</strong>
       </>}
@@ -124,6 +159,7 @@ export function EventLog({view,preview,selected,close}:Panel & {close:()=>void})
           <span>{participants.join(' → ')}　{e.args.amount} {spec.fields.amount?.unit}</span>
           {e.writes?.map((w,i)=><span key={i}>{nodeName(p,w.subject)} · {t.model.predicates[w.predicate]?.label}{' '}
             <span className="mono">{w.before===undefined?'':displayValue(t,w.predicate,w.before)+' → '}{displayValue(t,w.predicate,w.value)}</span></span>)}
+          {e.step && <StepDetails log={e.step} p={p}/>}
           {cause && <span className="local-delta">↳ {t.model.eventTypes[cause.type]!.label} · {cause.id.slice(0,10)}</span>}
           {e.rule && <span>{t.model.rules?.[e.rule]?.label}</span>}
           <span className="mono text-muted-ob" title={e.id}>{e.type} · {e.id.slice(0,10)}{e.id.includes(':') ? e.id.slice(e.id.indexOf(':')) : ''}</span>
@@ -204,7 +240,7 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
     }
     const from=placed.find(n=>n.node.id===source)!.node.type
     const match=relations.find(([k,r])=>r.subject.includes(from) && r.target!.includes(type) &&
-      !p.links.some(l=>l.from===source && l.key===k && (l.to===id || r.cardinality==='one')))
+      (t.model.relationTypes?.[k]?.parallel || !p.links.some(l=>l.from===source && l.key===k && (l.to===id || r.cardinality==='one'))))
     if (!match || source===id) return setHint('关系已存在或两端类型不匹配，请更换终点。')
     edit(source,id,match[0])
     setSource(undefined)
@@ -222,6 +258,7 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
   const transferFrom=transfer && byId.get(String(transfer.args.from))
   const transferTo=transfer && byId.get(String(transfer.args.to))
   const pencil=!!preview || view.branch!=='canon'
+  const slots=new Map<string,number>()
   const existing = new Set(view.links.map(l=>edgeKey(l.from,l.key,l.to)))
   const links = new Set(p.links.map(l=>edgeKey(l.from,l.key,l.to)))
   return <div className="graph-viewport local-graph" onKeyDown={e=>{
@@ -284,19 +321,24 @@ export function Graph({view,preview,selected,drawer,inspect,edit}:GraphProps) {
           {p.links.map((l,i)=>{
             const a=byId.get(l.from)!
             const b=byId.get(l.to)!
-            const reverse=links.has(edgeKey(l.to,l.key,l.from))
+            const relation=p.relations?.[i]
+            const reverse=!t.model.relationTypes?.[l.key] && links.has(edgeKey(l.to,l.key,l.from))
             if (reverse && l.from>l.to) return null
             const stacked=Math.abs(a.x-b.x)<216
             const left=stacked ? (a.x+b.x)/2<192 : a.x<b.x
             const x1=a.x+(left?216:0), x2=b.x+((stacked?left:!left)?216:0)
             const control=stacked ? left?Math.max(x1,x2)+64:Math.min(x1,x2)-64 : (x1+x2)/2
-            const y=(a.y+b.y)/2
-            const pending = !existing.has(edgeKey(l.from,l.key,l.to)) || (reverse && !existing.has(edgeKey(l.to,l.key,l.from)))
-            const open=()=>inspect(edgeKey(l.from,l.key,l.to))
+            const pair=JSON.stringify([l.from,l.to].sort())
+            const slot=slots.get(pair)??0
+            slots.set(pair,slot+1)
+            const offset=slot%2===1?-32*Math.ceil(slot/2):32*Math.ceil(slot/2)
+            const y=(a.y+b.y)/2 + offset*0.75
+            const pending = (relation && !view.relations?.some(r=>r.versionId===relation.versionId)) || !existing.has(edgeKey(l.from,l.key,l.to)) || (reverse && !existing.has(edgeKey(l.to,l.key,l.from)))
+            const open=()=>inspect(relation?.id??edgeKey(l.from,l.key,l.to))
             return <g key={i} role="button" tabIndex={0} style={{pointerEvents:'visiblePainted',cursor:'pointer'}} onClick={open}
               onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}}}
               aria-label={a.node.name+(reverse?' ↔ ':' → ')+b.node.name}>
-              <path d={`M${x1},${a.y} C${control},${a.y} ${control},${b.y} ${x2},${b.y}`} fill="none"
+              <path d={`M${x1},${a.y} C${control},${a.y+offset} ${control},${b.y+offset} ${x2},${b.y}`} fill="none"
                 stroke={pending?'var(--trial-dark)':'var(--ob-edge-canon)'} strokeDasharray={pending?'5 4':undefined}
                 strokeWidth="1.4" markerStart={reverse?"url(#arrow)":undefined} markerEnd={pending?'url(#pencil)':'url(#arrow)'}/>
               <text x={(x1+x2+6*control)/8} y={y-6} textAnchor="middle" fontSize="13"

@@ -20,7 +20,7 @@
 
 [执行程序](../packages/application/src/timeline.ts)从审批顺序还原各稿命令，解析时间引用后按世界时间稳定排序。重算只使用本地模板与已持久化的命令。正史上事件结果改变或依赖失效时阻止提交。影响列表提供后续条目供作者复核，不能从任意散文自动证明因果依赖。角色信念以显式写入为准。跨文明历法、完整观察模型、定期合约自动到期和自主多步采纳仍属后续范围。
 
-[持久化](../packages/application/src/worlds.ts)复用现有 proposal、revision、world_model 与记录版本表，独立分叉用来源命令记录父稿。下文的独立索引表为扩展设计。旧库首次引入新命令前备份，在写事务中将 SQLite 版本提升至 2。v6 归档固定 `replayVersion` 和模板版本，导入验证分支拓扑，失败整体回滚。包含重复实体修复的世界升级至 SQLite 用户版本 3 并导出 v7 归档。修复固定在分支末端提交时的时刻，不能单独移动。未使用新命令的世界仍导出最低兼容版本。参见[本机恢复方法](../README.md)。
+[持久化](../packages/application/src/worlds.ts)复用现有 proposal、revision、world_model 与记录版本表，独立分叉用来源命令记录父稿。下文的独立索引表为扩展设计。旧库首次引入新命令前备份，在写事务中将 SQLite 版本提升至 2。v6 归档固定 `replayVersion` 和模板版本，导入验证分支拓扑，失败整体回滚。包含重复实体修复的世界升级至 SQLite 用户版本 3 并导出 v7 归档。修复固定在分支末端提交时的时刻，不能单独移动。[关系属性与并行关系](world-engine.md#relation-versions)使用 SQLite 用户版本 4 和 v8 归档。未使用新命令的世界仍导出最低兼容版本。参见[本机恢复方法](../README.md)。
 
 [时间线集成测试](../packages/application/src/timeline.test.ts)覆盖第 7 节的倒序写史、历史分叉、角色隔离、改期、同刻付款、归档校验及首次升级中断。[桌面场景](../apps/desktop/smoke.mjs)使用临时目录与模拟模型。Windows 原生及跨平台往返仍需单独验证。
 

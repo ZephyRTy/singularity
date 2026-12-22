@@ -157,7 +157,7 @@ function Compare({view,adopt}:{view:WorldView,adopt?:Adopt}) {
     </div>
     {!!candidates.length && (adopt && !aligned ? <details className="ob-panel adopt-panel">
       <summary style={{fontWeight:600}}>选一项在正史重新预览（{candidates.length} 项可采纳）</summary>
-      <p className="text-muted-ob" style={{margin:'8px 0 0'}}>按原时刻重算。需要先在正史补齐依赖，确认前不会写入。</p>
+      <p className="text-muted-ob" style={{margin:'8px 0 0'}}>推演和改权按正史当前进度重新计算，其余有日期的行动按原时刻重算。需要先在正史补齐依赖，确认前不会写入。</p>
       <div className="adopt-list" style={{marginTop:10}}>
       {candidates.map(r=>{
         const entry=trial.timeline!.entries.find(e=>e.id===r.rev)
@@ -166,8 +166,9 @@ function Compare({view,adopt}:{view:WorldView,adopt?:Adopt}) {
         if(action.kind==='create')return null
         const source=branchTitle(view,line)+' r'+r.index+' · '+dateLabel(trial,when)+' · '+describe(viewTemplate(trial),action)
         return <button key={r.rev} className="btn-ob btn-ob-ghost adopt-item-btn"
-          disabled={when>canon.tick && action.kind!=='note'} onClick={()=>{
-            if(action.kind==='note')adopt({...action,when:entry?.when??action.when},source)
+          disabled={when>canon.tick && !['note','step','reweight'].includes(action.kind)} onClick={()=>{
+            if(action.kind==='step')adopt({kind:'step',intents:action.intents,strategy:action.strategy},source)
+            else if(action.kind==='note')adopt({...action,when:entry?.when??action.when},source)
             else if(action.kind==='date')adopt({...action,tick:when},source)
             else if(action.kind==='act'||action.kind==='author'||action.kind==='remove'||action.kind==='relation'||action.kind==='add'||action.kind==='link')
               adopt({kind:'date',tick:when,edit:action},source)

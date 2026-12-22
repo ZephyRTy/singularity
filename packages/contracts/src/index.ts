@@ -1,3 +1,6 @@
+export * from './simulation'
+import type {Explanation,Step,StepLog,Mind,Observation} from './simulation'
+
 export const runtimeChannel = 'runtime:describe'
 
 export interface RuntimeInfo {
@@ -14,9 +17,14 @@ export interface DesktopAPI {
 }
 
 export type Branch = 'canon' | 'trial' | `trial-${string}`
+export type RelationField = {key:string,label:string} & (
+  | {type:'integer',minimum?:number,maximum?:number}
+  | {type:'boolean'|'string'}
+)
+export type RelationSchema = {attributes:RelationField[],parallel:boolean}
 export type Definition =
   | {kind:'entity',key:string,label:string}
-  | {kind:'relation',key:string,label:string,subject:string,target:string,many:boolean}
+  | {kind:'relation',key:string,label:string,subject:string,target:string,many:boolean,relation?:RelationSchema}
   | {kind:'integer'|'boolean'|'string',key:string,label:string,subject:string}
 export type Calendar = {name:string,unit:string,anchor:number,span:number,zero:boolean}
 export type When =
@@ -37,7 +45,10 @@ export type EntryInfo = {id:string,title:string,text:string,tick:number|null,end
   subjects:string[],category:'note'|'edit'|'event'}
 export type Timeline = {clock:number,calendar:Calendar,entries:EntryInfo[],definitions:Definition[]}
 export interface At extends Cursor {at:number,perspective?:string}
-export interface Slice extends Projection {tick:number,clock:number,events:WorldEvent[]}
+export interface Slice extends Projection {
+  relationHistory?:RelationVersion[]
+  tick:number,clock:number,events:WorldEvent[]
+}
 export type Scalar = string | number | boolean
 export interface Seed {
   origin?:{unit:string,year:number}
@@ -48,7 +59,7 @@ export interface Seed {
 export type AuthorCommand =
   | { op:'create', ref:string, type:string, name:string }
   | ({ op:'assert', subject:string, predicate:string, holder:string|null } &
-      ({ value:Scalar } | { target:string }))
+      ({ value:Scalar } | { target:string,attributes?:Record<string,Scalar> }))
 
 export interface AuthorEdit {
   command: AuthorCommand
@@ -68,8 +79,14 @@ export interface AuthorAction {
 }
 // Stable across preview, approval and replay. Temporary refs never become IDs.
 export const draftEntityId = (revision:string,index:number) => 'n'+index+'-'+revision
+export const draftRelationId = (revision:string,index:number) => 'r'+index+'-'+revision
 export type Approval = string | { id:string, confirmed:number[] }
 export type Edge = {from:string, key:string, to:string}
+// id survives attribute changes. versionId denotes one [validFrom, validTo) record.
+export type RelationVersion = Edge & {
+  id:string, versionId:string, sourceRev:string|null, validFrom:number, validTo:number|null,
+  attributes:Record<string,Scalar>
+}
 export type RepairPair = {from:string,to:string}
 export type RepairAction = RepairPair & {kind:'repair',winners:string[]}
 export type RepairReport = {
@@ -81,8 +98,11 @@ export type RepairReport = {
 export type Action = BaseAction | TimeAction
 export type BaseAction =
   | RepairAction
+  | Step
+  | {kind:'reweight',changes:{id:string,power:number}[]}
   | { kind:'manuscript', text:string }
   | { kind:'remove', entity:string }
+  | { kind:'relationEdit', id:string, edge:Edge, attributes:Record<string,Scalar>|null }
   | { kind:'relation', edge:Edge, replacement:Edge|null }
   | AuthorAction
   | { kind: 'act', action: string, args: Record<string, string | number>, option?: number }
@@ -91,11 +111,16 @@ export type BaseAction =
   | { kind: 'link', from: string, to: string }
 
 export interface Projection {
+  explanations?:Record<string,Record<string,Explanation>>
+  mind?:Mind
+  observations?:Observation[]
+  relations?: RelationVersion[]
   nodes: { id:string, type:string, name:string, values:Record<string, Scalar | null> }[]
   links: Edge[]
   beliefs: { id:string, subject:string, holder:string, key:string, value:Scalar }[]
 }
 export interface WorldEvent {
+  step?:StepLog
   id:string
   tick:number
   type:string
@@ -121,6 +146,7 @@ export interface Revision {
   action: Action | { kind: 'create' }
 }
 export interface WorldView extends Cursor, Projection {
+  relationHistory?:RelationVersion[]
   timeline?: Timeline
   name: string
   template: string
@@ -231,6 +257,7 @@ export type FormSuggestion = {kind:'form',key:string,label:string,args:Record<st
 export type ComposeResult = {kind:'chronicle',title:string,text:string,tick:number|null} | BoundDraft | FormSuggestion | {kind:'clarify',question:string,candidates:string[]} |
   {kind:'answer',text:string,recordIds:[],sourceRef?:SourceRef,warning?:string}
 export interface AgentAPI {
+  runSimulation(request:import('./simulation').RunRequest): Promise<import('./simulation').RunResult>
   materials(point:CreationPoint):Promise<Material[]>
   readMaterial(input:MaterialQuery):Promise<{text:string,sourceRef?:SourceRef}>
   removeMaterial(input:MaterialQuery):Promise<void>

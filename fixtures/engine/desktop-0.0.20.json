@@ -1,0 +1,1846 @@
+{
+  "cases": [
+    {
+      "archive": null,
+      "expected": {
+        "nodes": [
+          {
+            "id": "guild",
+            "type": "guild",
+            "name": "钟表行会",
+            "values": {
+              "timeCredit": 10
+            }
+          },
+          {
+            "id": "lin",
+            "type": "person",
+            "name": "林",
+            "values": {
+              "timeCredit": 40
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": "lin",
+            "key": "memberOf",
+            "to": "guild"
+          }
+        ],
+        "beliefs": [
+          {
+            "id": "rumor",
+            "subject": "lin",
+            "holder": "guild",
+            "key": "timeCredit",
+            "value": 100
+          }
+        ],
+        "events": [],
+        "heads": {
+          "canon": "6b332236-5d86-4d80-8751-74ef44e58274",
+          "trial": "b6101c7f-1745-407e-9f72-026192b1ab64"
+        },
+        "branch": "canon",
+        "tick": 0
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 2,
+          "version": "1.0.0",
+          "source": "a437319b-0d79-4a87-8906-2a5a00c76822",
+          "model": {
+            "entityTypes": {
+              "person": {
+                "label": "人物"
+              },
+              "guild": {
+                "label": "行会"
+              }
+            },
+            "predicates": {
+              "timeCredit": {
+                "label": "可交易寿命",
+                "subject": [
+                  "person",
+                  "guild"
+                ],
+                "value": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "unit": "日"
+                },
+                "cardinality": "one"
+              },
+              "memberOf": {
+                "label": "隶属于",
+                "subject": [
+                  "person"
+                ],
+                "target": [
+                  "guild"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {
+              "timePaid": {
+                "label": "支付寿命",
+                "roles": {
+                  "from": [
+                    "person",
+                    "guild"
+                  ],
+                  "to": [
+                    "person",
+                    "guild"
+                  ]
+                },
+                "fields": {
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "unit": "日"
+                  }
+                }
+              }
+            },
+            "actions": {
+              "payTime": {
+                "label": "支付时间",
+                "operator": "transfer",
+                "predicate": "timeCredit",
+                "emit": "timePaid"
+              }
+            },
+            "views": [
+              {
+                "kind": "graph",
+                "edges": [
+                  "memberOf"
+                ],
+                "nodeFields": [
+                  "timeCredit"
+                ]
+              },
+              {
+                "kind": "timeline",
+                "events": [
+                  "timePaid"
+                ]
+              }
+            ],
+            "wdlVersion": "0.2"
+          },
+          "seed": {
+            "template": "time-market",
+            "name": "基线",
+            "fields": {
+              "lin": "林",
+              "guild": "钟表行会",
+              "lin.timeCredit": 40,
+              "guild.timeCredit": 10,
+              "rumor": 100
+            }
+          },
+          "heads": {
+            "canon": "33143c2f-a804-4b5d-a106-0b9432826e02",
+            "trial": "d3953e36-a6a4-4a7b-b4a6-5781791755c2"
+          },
+          "history": [
+            {
+              "rev": "33143c2f-a804-4b5d-a106-0b9432826e02",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.253Z"
+            },
+            {
+              "rev": "d3953e36-a6a4-4a7b-b4a6-5781791755c2",
+              "parent": "33143c2f-a804-4b5d-a106-0b9432826e02",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "act",
+                "action": "payTime",
+                "args": {
+                  "from": "lin",
+                  "to": "guild",
+                  "amount": 12
+                }
+              },
+              "at": "2026-12-22T06:18:11.254Z"
+            }
+          ]
+        },
+        "sha256": "cf1100344067717b5944c7d6387ce6ceb64bf1f4e7ad807e38fde91447f4e20e"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "guild",
+            "type": "guild",
+            "name": "钟表行会",
+            "values": {
+              "timeCredit": 22
+            }
+          },
+          {
+            "id": "lin",
+            "type": "person",
+            "name": "林",
+            "values": {
+              "timeCredit": 28
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": "lin",
+            "key": "memberOf",
+            "to": "guild"
+          }
+        ],
+        "beliefs": [
+          {
+            "id": "rumor",
+            "subject": "lin",
+            "holder": "guild",
+            "key": "timeCredit",
+            "value": 100
+          }
+        ],
+        "events": [
+          {
+            "id": "e-d3953e36-a6a4-4a7b-b4a6-5781791755c2",
+            "tick": 1,
+            "type": "timePaid",
+            "seq": 1,
+            "writes": [
+              {
+                "event": 1,
+                "subject": "lin",
+                "predicate": "timeCredit",
+                "value": 28,
+                "before": 40
+              },
+              {
+                "event": 1,
+                "subject": "guild",
+                "predicate": "timeCredit",
+                "value": 22,
+                "before": 10
+              }
+            ],
+            "args": {
+              "from": "lin",
+              "to": "guild",
+              "amount": 12
+            },
+            "cause": null,
+            "rule": null
+          }
+        ],
+        "heads": {
+          "canon": "33143c2f-a804-4b5d-a106-0b9432826e02",
+          "trial": "d3953e36-a6a4-4a7b-b4a6-5781791755c2"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 2,
+          "version": "1.0.0",
+          "source": "6f84acec-06de-4435-b6df-c3ec8fbb508a",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "person": {
+                "label": "凡人"
+              },
+              "deity": {
+                "label": "神明"
+              }
+            },
+            "predicates": {
+              "alive": {
+                "label": "在世",
+                "subject": [
+                  "person"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              },
+              "remembers": {
+                "label": "记得",
+                "subject": [
+                  "person"
+                ],
+                "target": [
+                  "deity"
+                ],
+                "cardinality": "many",
+                "coverage": "complete"
+              },
+              "power": {
+                "label": "神力",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cardinality": "one",
+                "derive": {
+                  "count": {
+                    "via": "remembers",
+                    "direction": "in",
+                    "where": {
+                      "read": "alive",
+                      "of": "it"
+                    }
+                  }
+                }
+              },
+              "present": {
+                "label": "仍存于世",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              }
+            },
+            "eventTypes": {
+              "died": {
+                "label": "死亡",
+                "roles": {
+                  "person": [
+                    "person"
+                  ]
+                },
+                "fields": {}
+              },
+              "faded": {
+                "label": "消散",
+                "roles": {
+                  "god": [
+                    "deity"
+                  ]
+                },
+                "fields": {}
+              }
+            },
+            "actions": {
+              "die": {
+                "label": "死亡",
+                "operator": "set",
+                "access": "intent",
+                "role": "person",
+                "predicate": "alive",
+                "value": false,
+                "requires": {
+                  "read": "alive",
+                  "of": "person"
+                },
+                "emit": "died"
+              },
+              "fade": {
+                "label": "消散",
+                "operator": "set",
+                "access": "rule",
+                "role": "god",
+                "predicate": "present",
+                "value": false,
+                "requires": {
+                  "read": "present",
+                  "of": "god"
+                },
+                "emit": "faded"
+              }
+            },
+            "rules": {
+              "lastWitness": {
+                "label": "最后一位记忆者死亡",
+                "on": "died",
+                "forEach": {
+                  "from": "person",
+                  "via": "remembers",
+                  "direction": "out"
+                },
+                "subject": "deity",
+                "condition": {
+                  "all": [
+                    {
+                      "read": "present",
+                      "of": "self"
+                    },
+                    {
+                      "gt": [
+                        {
+                          "before": {
+                            "read": "power",
+                            "of": "self"
+                          }
+                        },
+                        0
+                      ]
+                    },
+                    {
+                      "eq": [
+                        {
+                          "read": "power",
+                          "of": "self"
+                        },
+                        0
+                      ]
+                    }
+                  ]
+                },
+                "effect": {
+                  "action": "fade",
+                  "bind": {
+                    "god": "self"
+                  }
+                }
+              }
+            },
+            "views": [
+              {
+                "kind": "graph",
+                "edges": [
+                  "remembers"
+                ],
+                "nodeFields": [
+                  "alive",
+                  "power",
+                  "present"
+                ]
+              },
+              {
+                "kind": "timeline",
+                "events": [
+                  "died",
+                  "faded"
+                ]
+              }
+            ]
+          },
+          "seed": {
+            "template": "last-memory",
+            "name": "基线",
+            "fields": {
+              "lin": "林",
+              "yu": "余",
+              "river": "河神",
+              "moon": "月神",
+              "sun": "日神"
+            }
+          },
+          "heads": {
+            "canon": "bb9d782b-9c85-4dcd-a66e-1888298a442a",
+            "trial": "090e0af6-a508-4df0-a975-804973fbc241"
+          },
+          "history": [
+            {
+              "rev": "bb9d782b-9c85-4dcd-a66e-1888298a442a",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.255Z"
+            },
+            {
+              "rev": "090e0af6-a508-4df0-a975-804973fbc241",
+              "parent": "bb9d782b-9c85-4dcd-a66e-1888298a442a",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "act",
+                "action": "die",
+                "args": {
+                  "person": "lin"
+                }
+              },
+              "at": "2026-12-22T06:18:11.256Z"
+            }
+          ]
+        },
+        "sha256": "429c0f0f9f40f9b206562e0b342ca671333a216a85c1def1b327e97aea0b1471"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "lin",
+            "type": "person",
+            "name": "林",
+            "values": {
+              "alive": false
+            }
+          },
+          {
+            "id": "moon",
+            "type": "deity",
+            "name": "月神",
+            "values": {
+              "power": 1,
+              "present": true
+            }
+          },
+          {
+            "id": "river",
+            "type": "deity",
+            "name": "河神",
+            "values": {
+              "power": 0,
+              "present": false
+            }
+          },
+          {
+            "id": "sun",
+            "type": "deity",
+            "name": "日神",
+            "values": {
+              "power": 0,
+              "present": true
+            }
+          },
+          {
+            "id": "yu",
+            "type": "person",
+            "name": "余",
+            "values": {
+              "alive": true
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": "lin",
+            "key": "remembers",
+            "to": "river"
+          },
+          {
+            "from": "lin",
+            "key": "remembers",
+            "to": "moon"
+          },
+          {
+            "from": "yu",
+            "key": "remembers",
+            "to": "moon"
+          }
+        ],
+        "beliefs": [],
+        "events": [
+          {
+            "id": "e-090e0af6-a508-4df0-a975-804973fbc241",
+            "tick": 1,
+            "type": "died",
+            "seq": 1,
+            "writes": [
+              {
+                "event": 1,
+                "subject": "lin",
+                "predicate": "alive",
+                "value": false,
+                "before": true
+              }
+            ],
+            "args": {
+              "person": "lin"
+            },
+            "cause": null,
+            "rule": null
+          },
+          {
+            "id": "e-090e0af6-a508-4df0-a975-804973fbc241:2",
+            "tick": 1,
+            "type": "faded",
+            "seq": 2,
+            "writes": [
+              {
+                "event": 2,
+                "subject": "river",
+                "predicate": "present",
+                "value": false,
+                "before": true
+              }
+            ],
+            "args": {
+              "god": "river"
+            },
+            "cause": "e-090e0af6-a508-4df0-a975-804973fbc241",
+            "rule": "lastWitness"
+          }
+        ],
+        "heads": {
+          "canon": "bb9d782b-9c85-4dcd-a66e-1888298a442a",
+          "trial": "090e0af6-a508-4df0-a975-804973fbc241"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 2,
+          "version": "1.0.0",
+          "source": "c8d07c58-27dd-4fd7-ac9e-8fa03f55cb1c",
+          "model": {
+            "wdlVersion": "0.2",
+            "contextTypes": {
+              "weapon": {
+                "type": "string"
+              }
+            },
+            "entityTypes": {
+              "deity": {
+                "label": "神明"
+              }
+            },
+            "predicates": {
+              "alive": {
+                "label": "在世",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              },
+              "divine": {
+                "label": "具有神性",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              },
+              "regeneration": {
+                "label": "自愈能力",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              },
+              "mourned": {
+                "label": "已被哀悼",
+                "subject": [
+                  "deity"
+                ],
+                "value": {
+                  "type": "boolean"
+                },
+                "cardinality": "one"
+              }
+            },
+            "eventTypes": {
+              "died": {
+                "label": "神明陨落",
+                "roles": {
+                  "god": [
+                    "deity"
+                  ]
+                },
+                "fields": {}
+              },
+              "mourned": {
+                "label": "天地同悲",
+                "roles": {
+                  "god": [
+                    "deity"
+                  ]
+                },
+                "fields": {}
+              }
+            },
+            "actions": {
+              "death": {
+                "label": "死亡",
+                "operator": "set",
+                "role": "god",
+                "predicate": "alive",
+                "value": false,
+                "requires": {
+                  "read": "alive",
+                  "of": "god"
+                },
+                "emit": "died"
+              },
+              "mourn": {
+                "label": "哀悼",
+                "operator": "set",
+                "access": "rule",
+                "role": "god",
+                "predicate": "mourned",
+                "value": true,
+                "emit": "mourned"
+              }
+            },
+            "rules": {
+              "divineImmortality": {
+                "label": "唯弑神之剑能破永生",
+                "subject": "deity",
+                "condition": {
+                  "not": {
+                    "eq": [
+                      {
+                        "context": "weapon"
+                      },
+                      "godSlayerSword"
+                    ]
+                  }
+                },
+                "effect": {
+                  "prevent": "death"
+                }
+              },
+              "divinity": {
+                "label": "神性永存",
+                "subject": "deity",
+                "condition": "forever",
+                "effect": {
+                  "property": "divine",
+                  "value": true
+                }
+              },
+              "healing": {
+                "label": "在世时能够自愈",
+                "subject": "deity",
+                "condition": {
+                  "read": "alive",
+                  "of": "self"
+                },
+                "effect": {
+                  "grant": "regeneration"
+                }
+              },
+              "lament": {
+                "label": "每次陨落均引发哀悼",
+                "subject": "deity",
+                "on": "died",
+                "condition": "forever",
+                "effect": {
+                  "action": "mourn",
+                  "bind": {
+                    "god": "self"
+                  }
+                }
+              }
+            }
+          },
+          "seed": {
+            "template": "divine-sword",
+            "name": "基线",
+            "fields": {
+              "moon": "月神",
+              "sun": "日神"
+            }
+          },
+          "heads": {
+            "canon": "b2d06792-a88e-4a09-bc1d-0bfd3920ed8b",
+            "trial": "616b9896-0043-46b2-9dec-26a0b32dfda6"
+          },
+          "history": [
+            {
+              "rev": "b2d06792-a88e-4a09-bc1d-0bfd3920ed8b",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.257Z"
+            },
+            {
+              "rev": "616b9896-0043-46b2-9dec-26a0b32dfda6",
+              "parent": "b2d06792-a88e-4a09-bc1d-0bfd3920ed8b",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "act",
+                "action": "death",
+                "args": {
+                  "god": "moon"
+                },
+                "option": 1
+              },
+              "at": "2026-12-22T06:18:11.257Z"
+            }
+          ]
+        },
+        "sha256": "59f6ff0861fdaa99faa9ae1e5041aa80d36b3583aa9da8334accce6b34c56ff7"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "moon",
+            "type": "deity",
+            "name": "月神",
+            "values": {
+              "alive": false,
+              "divine": true,
+              "regeneration": false,
+              "mourned": true
+            }
+          },
+          {
+            "id": "sun",
+            "type": "deity",
+            "name": "日神",
+            "values": {
+              "alive": true,
+              "divine": true,
+              "regeneration": true,
+              "mourned": false
+            }
+          }
+        ],
+        "links": [],
+        "beliefs": [],
+        "events": [
+          {
+            "id": "e-616b9896-0043-46b2-9dec-26a0b32dfda6",
+            "tick": 1,
+            "type": "died",
+            "seq": 1,
+            "writes": [
+              {
+                "event": 1,
+                "subject": "moon",
+                "predicate": "alive",
+                "value": false,
+                "before": true
+              }
+            ],
+            "args": {
+              "god": "moon"
+            },
+            "cause": null,
+            "rule": null
+          },
+          {
+            "id": "e-616b9896-0043-46b2-9dec-26a0b32dfda6:2",
+            "tick": 1,
+            "type": "mourned",
+            "seq": 2,
+            "writes": [
+              {
+                "event": 2,
+                "subject": "moon",
+                "predicate": "mourned",
+                "value": true,
+                "before": false
+              }
+            ],
+            "args": {
+              "god": "moon"
+            },
+            "cause": "e-616b9896-0043-46b2-9dec-26a0b32dfda6",
+            "rule": "lament"
+          }
+        ],
+        "heads": {
+          "canon": "b2d06792-a88e-4a09-bc1d-0bfd3920ed8b",
+          "trial": "616b9896-0043-46b2-9dec-26a0b32dfda6"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 2,
+          "version": "1.0.0",
+          "source": "6db4e968-870d-4191-ae94-efb885d1fdb1",
+          "model": {
+            "entityTypes": {
+              "mind": {
+                "label": "意识"
+              }
+            },
+            "predicates": {
+              "attunesTo": {
+                "label": "感应到",
+                "subject": [
+                  "mind"
+                ],
+                "target": [
+                  "mind"
+                ],
+                "cardinality": "many"
+              },
+              "resonance": {
+                "label": "共鸣强度",
+                "subject": [
+                  "mind"
+                ],
+                "value": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "unit": "弦"
+                },
+                "cardinality": "one"
+              }
+            },
+            "eventTypes": {
+              "echo": {
+                "label": "共鸣传递",
+                "roles": {
+                  "from": [
+                    "mind"
+                  ],
+                  "to": [
+                    "mind"
+                  ]
+                },
+                "fields": {
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "unit": "弦"
+                  }
+                }
+              }
+            },
+            "actions": {
+              "resonate": {
+                "label": "传递共鸣",
+                "operator": "transfer",
+                "predicate": "resonance",
+                "emit": "echo"
+              }
+            },
+            "views": [
+              {
+                "kind": "graph",
+                "edges": [
+                  "attunesTo"
+                ],
+                "nodeFields": [
+                  "resonance"
+                ]
+              },
+              {
+                "kind": "timeline",
+                "events": [
+                  "echo"
+                ]
+              }
+            ],
+            "wdlVersion": "0.2"
+          },
+          "seed": {
+            "template": "resonance",
+            "name": "基线",
+            "fields": {
+              "a": "潮声",
+              "b": "远音",
+              "a.resonance": 8,
+              "b.resonance": 2
+            }
+          },
+          "heads": {
+            "canon": "ccbb664b-9ec8-4206-a3fe-60c6d0b080e0",
+            "trial": "8736ca3f-0e6a-4751-8b1b-42d1eb95e451"
+          },
+          "history": [
+            {
+              "rev": "ccbb664b-9ec8-4206-a3fe-60c6d0b080e0",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.258Z"
+            },
+            {
+              "rev": "8736ca3f-0e6a-4751-8b1b-42d1eb95e451",
+              "parent": "ccbb664b-9ec8-4206-a3fe-60c6d0b080e0",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "act",
+                "action": "resonate",
+                "args": {
+                  "from": "a",
+                  "to": "b",
+                  "amount": 3
+                }
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            }
+          ]
+        },
+        "sha256": "78b9e7a1348901a51093291bd1b04014120f50e9b376a622207b79c19ad6bce7"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "a",
+            "type": "mind",
+            "name": "潮声",
+            "values": {
+              "resonance": 5
+            }
+          },
+          {
+            "id": "b",
+            "type": "mind",
+            "name": "远音",
+            "values": {
+              "resonance": 5
+            }
+          }
+        ],
+        "links": [
+          {
+            "from": "a",
+            "key": "attunesTo",
+            "to": "b"
+          }
+        ],
+        "beliefs": [],
+        "events": [
+          {
+            "id": "e-8736ca3f-0e6a-4751-8b1b-42d1eb95e451",
+            "tick": 1,
+            "type": "echo",
+            "seq": 1,
+            "writes": [
+              {
+                "event": 1,
+                "subject": "a",
+                "predicate": "resonance",
+                "value": 5,
+                "before": 8
+              },
+              {
+                "event": 1,
+                "subject": "b",
+                "predicate": "resonance",
+                "value": 5,
+                "before": 2
+              }
+            ],
+            "args": {
+              "from": "a",
+              "to": "b",
+              "amount": 3
+            },
+            "cause": null,
+            "rule": null
+          }
+        ],
+        "heads": {
+          "canon": "ccbb664b-9ec8-4206-a3fe-60c6d0b080e0",
+          "trial": "8736ca3f-0e6a-4751-8b1b-42d1eb95e451"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 2,
+          "version": "1.0.0",
+          "source": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4"
+          },
+          "history": [
+            {
+              "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            }
+          ]
+        },
+        "sha256": "4d1472dbb1a9512de5a555e2505f4c9aafc11b5dddc84ebad324899686808284"
+      },
+      "expected": {
+        "nodes": [],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4"
+        },
+        "branch": "canon",
+        "tick": 0
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 3,
+          "version": "1.0.0",
+          "source": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+            "trial": "33c828d1-b3e7-49e6-be64-dd64b9e5274a"
+          },
+          "history": [
+            {
+              "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            },
+            {
+              "rev": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "parent": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "author",
+                "text": "雾港",
+                "draft": {
+                  "kind": "draft",
+                  "assumptions": [],
+                  "edits": [
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@a"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    },
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@b"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "at": "2026-12-22T06:18:11.261Z"
+            }
+          ]
+        },
+        "sha256": "e42919dcb2c1c5b7f966fc5637e5a4d0d05c49e253326894299b42712bea9e14"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "n0-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          },
+          {
+            "id": "n1-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          }
+        ],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+          "trial": "33c828d1-b3e7-49e6-be64-dd64b9e5274a"
+        },
+        "branch": "trial",
+        "tick": 0
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 5,
+          "version": "1.0.0",
+          "source": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+            "trial": "325a0271-7eee-4257-a00e-b4f95bbc33a8"
+          },
+          "history": [
+            {
+              "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            },
+            {
+              "rev": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "parent": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "author",
+                "text": "雾港",
+                "draft": {
+                  "kind": "draft",
+                  "assumptions": [],
+                  "edits": [
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@a"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    },
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@b"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "at": "2026-12-22T06:18:11.261Z"
+            },
+            {
+              "rev": "325a0271-7eee-4257-a00e-b4f95bbc33a8",
+              "parent": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "manuscript",
+                "text": "海风"
+              },
+              "at": "2026-12-22T06:18:11.262Z"
+            }
+          ]
+        },
+        "sha256": "bcd3c025936629b854e85c3f46b13b95868ed8040b989dbac983327175b2626f"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "n0-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          },
+          {
+            "id": "n1-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          }
+        ],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+          "trial": "325a0271-7eee-4257-a00e-b4f95bbc33a8"
+        },
+        "branch": "trial",
+        "tick": 0
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 6,
+          "replayVersion": "wdl-0.2/timeline-1",
+          "version": "1.0.0",
+          "source": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+            "trial": "a8700c91-caac-4649-8f71-4de5c1028282"
+          },
+          "history": [
+            {
+              "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            },
+            {
+              "rev": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "parent": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "author",
+                "text": "雾港",
+                "draft": {
+                  "kind": "draft",
+                  "assumptions": [],
+                  "edits": [
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@a"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    },
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@b"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "at": "2026-12-22T06:18:11.261Z"
+            },
+            {
+              "rev": "325a0271-7eee-4257-a00e-b4f95bbc33a8",
+              "parent": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "manuscript",
+                "text": "海风"
+              },
+              "at": "2026-12-22T06:18:11.262Z"
+            },
+            {
+              "rev": "a8700c91-caac-4649-8f71-4de5c1028282",
+              "parent": "325a0271-7eee-4257-a00e-b4f95bbc33a8",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "advance",
+                "tick": 1
+              },
+              "at": "2026-12-22T06:18:11.263Z"
+            }
+          ]
+        },
+        "sha256": "135df6e548c4837f541cae15a5a6b1b61feb69ed2cc84ee359d912d2a8f3d268"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "n0-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          },
+          {
+            "id": "n1-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          }
+        ],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+          "trial": "a8700c91-caac-4649-8f71-4de5c1028282"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 7,
+          "replayVersion": "wdl-0.2/timeline-1",
+          "version": "1.0.0",
+          "source": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+            "trial": "6e56d8f3-80cd-4d7f-8231-57e8f554171f"
+          },
+          "history": [
+            {
+              "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.259Z"
+            },
+            {
+              "rev": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "parent": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "author",
+                "text": "雾港",
+                "draft": {
+                  "kind": "draft",
+                  "assumptions": [],
+                  "edits": [
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@a"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    },
+                    {
+                      "command": {
+                        "op": "create",
+                        "type": "entity",
+                        "name": "雾港",
+                        "ref": "@b"
+                      },
+                      "basis": "stated",
+                      "evidence": [
+                        {
+                          "messageId": "source",
+                          "quote": "雾港"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "at": "2026-12-22T06:18:11.261Z"
+            },
+            {
+              "rev": "325a0271-7eee-4257-a00e-b4f95bbc33a8",
+              "parent": "33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "manuscript",
+                "text": "海风"
+              },
+              "at": "2026-12-22T06:18:11.262Z"
+            },
+            {
+              "rev": "a8700c91-caac-4649-8f71-4de5c1028282",
+              "parent": "325a0271-7eee-4257-a00e-b4f95bbc33a8",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "advance",
+                "tick": 1
+              },
+              "at": "2026-12-22T06:18:11.263Z"
+            },
+            {
+              "rev": "6e56d8f3-80cd-4d7f-8231-57e8f554171f",
+              "parent": "a8700c91-caac-4649-8f71-4de5c1028282",
+              "branch": "trial",
+              "tick": 1,
+              "action": {
+                "kind": "repair",
+                "from": "n0-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+                "to": "n1-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+                "winners": []
+              },
+              "at": "2026-12-22T06:18:11.264Z"
+            }
+          ]
+        },
+        "sha256": "d39116c94397b06ca9bb4d48226be90ac8a376084858af5e0d578958ba52946d"
+      },
+      "expected": {
+        "nodes": [
+          {
+            "id": "n1-33c828d1-b3e7-49e6-be64-dd64b9e5274a",
+            "type": "entity",
+            "name": "雾港",
+            "values": {}
+          }
+        ],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+          "trial": "6e56d8f3-80cd-4d7f-8231-57e8f554171f"
+        },
+        "branch": "trial",
+        "tick": 1
+      }
+    },
+    {
+      "archive": {
+        "data": {
+          "format": 4,
+          "version": "1.0.0",
+          "source": "63fc1d5d-62d8-4675-9fb1-a90da2259522",
+          "model": {
+            "wdlVersion": "0.2",
+            "entityTypes": {
+              "entity": {
+                "label": "实体"
+              }
+            },
+            "predicates": {
+              "relatedTo": {
+                "label": "关联",
+                "subject": [
+                  "entity"
+                ],
+                "target": [
+                  "entity"
+                ],
+                "cardinality": "many"
+              }
+            },
+            "eventTypes": {},
+            "actions": {}
+          },
+          "seed": {
+            "template": "empty-world",
+            "name": "基线",
+            "fields": {}
+          },
+          "heads": {
+            "canon": "87733e26-fb70-4062-ae57-109f8ec2b6c4",
+            "trial": "651e336a-0692-4531-8d92-3ec18ff96951"
+          },
+          "history": [
+            {
+              "rev": "87733e26-fb70-4062-ae57-109f8ec2b6c4",
+              "parent": null,
+              "branch": "canon",
+              "tick": 0,
+              "action": {
+                "kind": "create"
+              },
+              "at": "2026-12-22T06:18:11.264Z"
+            },
+            {
+              "rev": "46920d7c-0cd7-4eef-b7df-517f60f4b200",
+              "parent": "87733e26-fb70-4062-ae57-109f8ec2b6c4",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "add",
+                "name": "孤岛"
+              },
+              "at": "2026-12-22T06:18:11.264Z"
+            },
+            {
+              "rev": "651e336a-0692-4531-8d92-3ec18ff96951",
+              "parent": "46920d7c-0cd7-4eef-b7df-517f60f4b200",
+              "branch": "trial",
+              "tick": 0,
+              "action": {
+                "kind": "remove",
+                "entity": "n-46920d7c-0cd7-4eef-b7df-517f60f4b200"
+              },
+              "at": "2026-12-22T06:18:11.265Z"
+            }
+          ]
+        },
+        "sha256": "dbbc751671500f68403a3fcd2073d29cd4cd5edf7f2f7ea96bfced30ea520b1f"
+      },
+      "expected": {
+        "nodes": [],
+        "links": [],
+        "beliefs": [],
+        "events": [],
+        "heads": {
+          "canon": "87733e26-fb70-4062-ae57-109f8ec2b6c4",
+          "trial": "651e336a-0692-4531-8d92-3ec18ff96951"
+        },
+        "branch": "trial",
+        "tick": 0
+      }
+    }
+  ],
+  "draft": {
+    "draftId": "a61b07c9-be74-4ae5-b37d-e91efc59f70c",
+    "version": 1,
+    "thread": "3e5077dc-f06b-4211-8345-54eff4adbdd8",
+    "point": {
+      "world": "a5e0c6f5-c403-4f3d-83a9-a8a89e248cf5",
+      "branch": "canon",
+      "rev": "4e0b6674-83f5-4feb-aac3-106178e29be4",
+      "at": 0
+    },
+    "target": "trial",
+    "prose": "雾港",
+    "items": [
+      {
+        "id": "7e0bfa43-1d4c-47e1-ad6a-76fe19f1609a",
+        "edit": {
+          "command": {
+            "op": "create",
+            "type": "entity",
+            "name": "雾港",
+            "ref": "@a"
+          },
+          "basis": "stated",
+          "evidence": [
+            {
+              "messageId": "source",
+              "quote": "雾港"
+            }
+          ]
+        },
+        "group": "港口",
+        "origin": "作者陈述",
+        "selected": true
+      },
+      {
+        "id": "f93c5109-38f5-4087-83ca-55667c87a474",
+        "edit": {
+          "command": {
+            "op": "create",
+            "type": "entity",
+            "name": "雾港",
+            "ref": "@b"
+          },
+          "basis": "stated",
+          "evidence": [
+            {
+              "messageId": "source",
+              "quote": "雾港"
+            }
+          ]
+        },
+        "group": "港口",
+        "origin": "作者陈述",
+        "selected": false
+      }
+    ],
+    "definitions": [],
+    "choices": {},
+    "changes": [],
+    "ideas": [],
+    "notes": []
+  }
+}

@@ -820,3 +820,62 @@ it('reuses a published manuscript only in its own visible branch and transmits o
   const trial=world.accept(world.preview({world:key,branch:'trial',rev:saved.rev,action:{kind:'advance',tick:1}}).id)
   expect(await api.materials({...q,rev:trial.rev,branch:'trial'})).toEqual([])
 })
+
+it('reviews attributed relationships from one local manuscript and keeps record identity host-owned',async()=>{
+  const {api,request,point,world}=await authoring()
+  const text='赛琳是雾港行会的代表，票权为 50。'
+  const link={op:'assert',subject:'@s',target:'@g',predicate:'delegateOf',holder:null,attributes:{power:50}}
+  const response=(relation:object)=>({kind:'creation',text,groups:[{
+    group:'授权',definitions:[{kind:'relation',key:'delegateOf',label:'代表',subject:'person',target:'guild',many:true,
+      relation:{parallel:false,attributes:[{key:'power',label:'票权',type:'integer',minimum:0,maximum:100}]}}],
+    edits:[{op:'create',type:'person',ref:'@s',name:'赛琳'},{op:'create',type:'guild',ref:'@g',name:'雾港行会'},relation]
+      .map(command=>({command,basis:'stated',evidence:[{messageId:'manuscript',quote:text}]}))
+  }]})
+  const calls=mockResponses([response(link),response({...link,id:'fake'})])
+  const reply=await api.compose({...request,text,reviewTarget:'trial'})
+  if(reply.kind!=='answer'||!reply.sourceRef||!reply.review)throw Error('missing review')
+  const options=await api.inspectSource({...point,sourceRef:reply.sourceRef})
+  expect(options.groups[0]?.items[2]?.label).toContain('票权 50')
+  expect(calls).toHaveLength(1)
+  const card=(await api.updateReview({...reviewKey(reply.review),op:'select',items:reply.review.items.map(i=>i.id)}))!
+  expect(card.proposal?.next.relations?.find(r=>r.key==='delegateOf')).toMatchObject({attributes:{power:50}})
+  await api.displayed(displayKey(card))
+  const next=await api.approveReview(approve(card))
+  expect(next.relations?.find(r=>r.key==='delegateOf')?.sourceRev).toBe(next.rev)
+  expect(world.read({world:point.world,branch:'canon'}).rev).toBe(point.rev)
+  const bad=await api.compose({...request,text,thread:randomUUID()})
+  expect(bad).toMatchObject({kind:'answer',text,warning:expect.any(String)})
+  expect(bad.review).toBeUndefined()
+})
+
+it('plans from the personal menu only and spends no model requests on unauthorized runs or replay',async()=>{
+  const {api,world}=open()
+  const v=world.create({template:'fog-harbor',name:'私密港务档案'})
+  const cx=await api.connect({...options,remember:false})
+  if(cx.kind!=='api')throw Error('E_CONNECTION')
+  const strategy={seed:'1',threshold:0.1,epsilon:0.001,volatility:0}
+  const request={world:v.world,branch:'trial' as const,rev:v.rev,connection:cx.id,model:options.model,
+    actors:['office','east','west'],steps:3,budget:0,mode:'script' as const,strategy,authorized:true}
+  const spy=vi.fn(async(_:string,init:RequestInit)=>{
+    const text='{"choice":"request"}'
+    const content=JSON.parse(String(init.body)).input[0].content[0].text
+    expect(content).not.toMatch(/office|west|西塔|港务档案|航次|busy|秘密|部件|history/)
+    expect(content).toContain('空闲')
+    return Response.json({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]})
+  })
+  vi.stubGlobal('fetch',spy)
+  const {cursor}=await api.runSimulation(request)
+  const live={...request,rev:cursor.rev,mode:'model' as const,budget:1,actors:['east']}
+  await expect(api.runSimulation({...live,authorized:false})).rejects.toThrow('E_ACCESS')
+  await expect(api.runSimulation({...live,connection:'stale'})).rejects.toThrow('E_CONNECTION')
+  expect(spy).not.toHaveBeenCalled()
+  const result=await api.runSimulation(live)
+  expect(result).toMatchObject({completed:1,requests:1,reason:'budget'})
+  const raw=world.exportArchive(v.world)
+  expect(raw).not.toContain(cx.id)
+  const copy=world.importArchive(raw)
+  const last=world.read({world:copy.world,branch:'trial'}).events.at(-1)!.step!
+  expect(last.receipt).toMatchObject({mode:'model',requests:1,model:'fixture'})
+  expect(last.minds.east?.beliefs.申请?.value).toBe('本次补给延期')
+  expect(spy).toHaveBeenCalledTimes(1)
+})

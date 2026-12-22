@@ -1,3 +1,4 @@
+import {RelationFields,readAttributes} from './relations'
 import { ConversationReview,useReview } from './review'
 import { DuplicateReview } from './repair'
 import { ideasFor,ruleDraft,ruleHeading,type Idea } from '../../../packages/application/src/creation/ideas'
@@ -6,7 +7,8 @@ import { ViewTabs, Ruler, Subview, lineage, type ViewKey } from './observatory'
 import { Composer, Conversation, useConversation } from './agent'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import type { Action, BoundDraft, Change, Slice, Branch, FormSuggestion, IdentityChoices, Proposal, RuntimeInfo, SourceRef, WorldView } from '@singularity/contracts'
-import { inputs, templates, intents, localForms, templateFor } from '../../../packages/templates/src'
+import {SimulationPanel,PrivateView} from './simulation'
+import { inputs, worldTemplates as templates, intents, localForms, templateFor } from '../../../packages/templates/src'
 import { Graph, Changes, EventLog, describe, displayValue, orderedNodes } from './projection'
 import { WorldSwitcher, SplitHandle, ToolbarControls } from './chrome'
 import { DraftEditor, DraftReview, newDraft, withEvidence } from './author'
@@ -49,6 +51,7 @@ function diagnostic(error: unknown) {
     E_CONFIRM: '请逐项确认推断，或返回修改并移除不采纳的条目。',
     E_INPUT: '请检查名称和数值，数量必须是非负安全整数。',
     E_ACCESS: '当前模板不允许直接执行该操作。',
+    E_WAIT:'所有角色都在等待，当前没有在途消息。', E_PLAN:'请选择该角色可用的行动。', E_STRATEGY:'请检查传播策略与小数精度。',
     E_UNKNOWN: '行动所需信息不足。请检查武器选项或通过批量建档补齐未知属性。',
     E_PREVENTED: '神明的永生保护生效。只有弑神之剑能解除保护。',
     E_GUARD: '行动前提不成立，请检查所选对象是否仍然在世。',
@@ -112,7 +115,7 @@ export function LocalLibrary({ worlds, current, onOpen }: {
         {templates.map(item => <button type="button" key={item.key} data-template={item.key}
           className="template-item" aria-pressed={key===item.key} onClick={() => setKey(item.key)}>
           <strong>{item.name}</strong><span>{item.defaultTickUnit} · {Object.values(item.model.entityTypes).map(e=>e.label).join(' / ')}</span>
-          <span className="mono">WDL {item.model.wdlVersion} · {intents(item).map(([,a])=>a.label).join(' / ') || '手动建档'}</span>
+          <span className="mono">WDL {item.model.wdlVersion} · {item.model.simulation?'角色推演':intents(item).map(([,a])=>a.label).join(' / ') || '手动建档'}</span>
         </button>)}
       </div>
       <div className="text-muted-ob">{t.summary}</div>
@@ -153,6 +156,9 @@ function command(view:WorldView, mode:string, data:FormData):Action {
   if (mode==='remove') return {kind:'remove',entity:get('entity')}
   if (mode==='relation') {
     const edge = view.links[Number(get('edge'))]!
+    const schema=viewTemplate(view).model.relationTypes?.[edge.key]
+    if(schema)return {kind:'relationEdit',id:view.relations![Number(get('edge'))]!.id,edge,
+      attributes:get('operation')==='unlink'?null:readAttributes(data,schema)}
     return {kind:'relation',edge,replacement:get('operation')==='unlink' ? null :
       {from:get('from'),key:edge.key,to:get('to')}}
   }
@@ -189,15 +195,21 @@ function ActionFields({view,mode,suggestion}:{view:WorldView,mode:string,suggest
   if (mode==='relation') {
     const edge = view.links[edgeIndex]
     const spec = edge && t.model.predicates[edge.key]
+    const schema=edge && t.model.relationTypes?.[edge.key]
+    const current=view.relations?.[edgeIndex]
     return <>
-      <label style={{gridColumn:'1 / -1'}}>原关系<select name="edge" required value={edgeIndex<0?'':edgeIndex} onChange={e=>setEdgeIndex(e.target.value===''?-1:Number(e.target.value))}>
+      <label style={{gridColumn:'1 / -1'}}>原关系<select name="edge" required value={edgeIndex<0?'':edgeIndex} onChange={e=>{setUnlink(false);setEdgeIndex(e.target.value===''?-1:Number(e.target.value))}}>
         {suggestion && <option value="">请选择</option>}
-        {view.links.map((l,i)=><option key={i} value={i}>{name(l.from)} → {t.model.predicates[l.key]!.label} → {name(l.to)}</option>)}
+        {view.links.map((l,i)=><option key={i} value={i}>{name(l.from)} → {t.model.predicates[l.key]!.label} → {name(l.to)}{t.model.relationTypes?.[l.key]?' · '+view.relations?.[i]?.id.slice(0,10):''}</option>)}
       </select></label>
-      <label>操作<select name="operation" onChange={e=>setUnlink(e.target.value==='unlink')}>
-        <option value="change">修改两端</option><option value="unlink">撤销关系</option>
+      <label>操作<select name="operation" value={schema?.attributes.length===0?'unlink':unlink?'unlink':'change'}
+        onChange={e=>setUnlink(e.target.value==='unlink')}>
+        {schema?.attributes.length!==0 && <option value="change">{schema?'修改关系属性':'修改两端'}</option>}
+        <option value="unlink">{schema?'结束关系':'撤销关系'}</option>
       </select></label>
-      {edge && spec && !unlink && <>
+      {schema && current && <p className="wide author-note">关系 <span title={current.id}>{current.id.slice(0,10)}…</span> · {dateLabel(view,current.validFrom)} 起生效</p>}
+      {schema && current && !unlink && <RelationFields key={current.versionId} schema={schema} values={current.attributes}/>}
+      {!schema && edge && spec && !unlink && <>
         <label>新起点<select key={'from'+edgeIndex} name="from" defaultValue={edge.from}>{options(spec.subject)}</select></label>
         <label>新终点<select key={'to'+edgeIndex} name="to" defaultValue={edge.to}>{options(spec.target)}</select></label>
       </>}
@@ -246,7 +258,7 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
   const [review, setReview] = useState<{ proposal: Proposal, target: Branch, action: Action }>()
   const action=review?.action.kind==='date'?review.action.edit:review?.action
   const additions=action?.kind==='define'?action.definitions:action?.kind==='author'?action.draft.definitions:undefined
-  const view:WorldView=lens?{...current,...lens.slice,events:[],history:[{rev:current.rev,branch:current.branch,parent:null,tick:current.tick,action:{kind:'create'}}],
+  const view:WorldView=lens?{...current,...lens.slice,explanations:undefined,events:[],history:[{rev:current.rev,branch:current.branch,parent:null,tick:current.tick,action:{kind:'create'}}],
     timeline:{...current.timeline!,entries:[]}}:additions?{...current,timeline:{...current.timeline!,definitions:[...current.timeline!.definitions,...additions]}}:current
   const t = viewTemplate(view)
   const past=view.tick!==view.timeline!.clock
@@ -442,7 +454,7 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
     try { raw = mode in timeTools ? timelineAction(view,mode,form) : writing ? {kind:'manuscript',text:manuscript} :
       mode==='author' ? withEvidence(input) : command(view,mode,form)
     } catch(e){setError(diagnostic(e));return}
-    const action:Action=past && (raw.kind==='add'||raw.kind==='link'||raw.kind==='remove'||raw.kind==='relation'||raw.kind==='author'||raw.kind==='act')
+    const action:Action=past && (raw.kind==='add'||raw.kind==='link'||raw.kind==='remove'||raw.kind==='relation'||raw.kind==='relationEdit'||raw.kind==='author'||raw.kind==='act')
       ?{kind:'date',tick:view.tick,edit:raw}:raw
     if(action.kind==='date' && form.get('untilNote')){
       action.until={ref:String(form.get('untilNote')),index:Number(form.get('untilIndex'))}
@@ -497,8 +509,9 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
         {lens?<div className="manuscript-feed">
           <h1 className="chronicle-title">{view.nodes.find(n=>n.id===lens.id)?.name}所知</h1>
           <p>仅显示此刻已记录的信念。未获知的事实保持未知。</p>
+          <PrivateView view={view}/>
           {view.beliefs.map(b=><p key={b.id}>{view.nodes.find(n=>n.id===b.subject)?.name} · {t.model.predicates[b.key]?.label}　{displayValue(t,b.key,b.value)}</p>)}
-        </div>:<><div className="manuscript-feed" key={view.rev+(review?'preview':'edit')}>
+        </div>:<><div className="manuscript-feed" key={(t.model.simulation?view.world:view.rev)+(review?'preview':'edit')}>
           <div className="manuscript-folio">
             <span className="mono">{time(view.tick)} · {branchTitle(view,view.branch)} {version(view.rev)}</span>
             <div className="folio-meta-actions">
@@ -520,6 +533,9 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
           <article className="turn-block">
             <h1 className="chronicle-title title-chronicle">{view.name}</h1>
             <p className="turn-narrative manuscript-text">{latest.action.kind==='author'||latest.action.kind==='note'?latest.action.text||describe(t,latest.action):savedManuscript ?? (past && !view.nodes.length?'这一刻尚无记载。':t.summary)}</p>
+            {t.model.simulation && !review && atHead && !past && mode==='compose' &&
+              <SimulationPanel view={view} connection={chat.connection} model={chat.model} review={proposal=>chat.fill('待审核的新行动 · '+proposal,'create')} display={result=>display(result,true)}
+                disabled={busy||hasDraft||writing||!!overlay||!!chat.text} propose={propose}/>}
             {savedManuscript && atHead && !locked && manuscript===undefined && !chat.text && !input.draft.edits.length &&
               <button className="btn-ms btn-ms-ghost" onClick={()=>useAsSource(savedManuscript)}>用作整理原文</button>}
             {savedManuscript && !savedManuscript.startsWith(ruleHeading) && atHead && !locked && !writing && !past &&
@@ -533,7 +549,7 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
               <div>{latest.action.kind==='author' ? latest.action.draft.edits.map(({command:c,basis},i)=>
                 <p key={i}>{c.op==='create'?'新增'+t.model.entityTypes[c.type]!.label+' · '+c.name:t.model.predicates[c.predicate]!.label}
                   {basis==='inferred'?' · 已确认推断':''}</p>) :
-                <p>{latest.action.kind==='act'?view.events.filter(e=>e.tick===latest.tick).map(e=>t.model.eventTypes[e.type]!.label).join(' → '):'档案修订，不推进时间'}</p>}
+                <p>{latest.action.kind==='act'||latest.action.kind==='step'?view.events.filter(e=>e.tick===latest.tick).map(e=>t.model.eventTypes[e.type]!.label).join(' → '):'档案修订，不推进时间'}</p>}
               </div>
             </details>}
             {!review && view.beliefs.length>0 && <details className="folio-beliefs">
