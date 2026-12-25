@@ -926,6 +926,34 @@ try {
   await reopened.locator('[data-entity]').filter({hasText:'北境帝国'}).waitFor()
   await button('回到末端').click()
   await reopened.locator('.empty-observatory').waitFor()
+  // A previously published goal can be linked offline, with explicit approval.
+  await createLocal('council','王室与议会')
+  await reopened.evaluate(async()=>{
+    const api=window.singularity.worlds
+    const {id:world}=(await api.list()).find(w=>w.template==='council')
+    const {rev}=await api.read({world,branch:'canon'})
+    const text='断冠会的目标是推翻王室。'
+    const {id}=await api.preview({world,rev,branch:'canon',action:{kind:'author',text,draft:{
+      kind:'draft',assumptions:[],definitions:[{kind:'string',key:'goal',label:'目标',subject:'body'}],
+      edits:[{op:'create',type:'body',name:'断冠会',ref:'@r'},
+        {op:'assert',subject:'@r',predicate:'goal',value:'推翻王室',holder:null}]
+        .map(command=>({command,basis:'stated',evidence:[{messageId:'source',quote:text}]}))
+    }}})
+    await api.accept({id,confirmed:[]})
+  })
+  await reopened.reload()
+  await reopened.getByText('断冠会 → 意图推翻 → 王室',{exact:true}).waitFor()
+  await button('预览补连').click()
+  const rebelLink=button('断冠会 → 王室')
+  await rebelLink.waitFor()
+  await button('舍弃').click()
+  await rebelLink.waitFor({state:'detached'})
+  await button('预览补连').click()
+  await reopened.getByLabel('确认推断 1').check()
+  await button('确认落墨至正史').click()
+  await button('工具').waitFor()
+  await rebelLink.getByText('意图推翻').waitFor()
+  assert.equal(await button('预览补连').count(),0)
   assert.equal(calls.length,13)
   await createLocal('time-market','时间集市')
   await button('连接 AI').click()

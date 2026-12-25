@@ -1,6 +1,6 @@
 import {RelationFields,readAttributes} from './relations'
 import { ConversationReview,useReview } from './review'
-import { DuplicateReview } from './repair'
+import { DuplicateReview, GoalReview } from './repair'
 import { ideasFor,ruleDraft,ruleHeading,type Idea } from '../../../packages/application/src/creation/ideas'
 import { HistoryPanel } from './history'
 import { ViewTabs, Ruler, Subview, lineage, type ViewKey } from './observatory'
@@ -604,6 +604,7 @@ export function LocalWorkbench({ initial, info, worlds, composeText }: {
                 </section>)}
               </div>
             </section>}
+            {!past && !inline.card && <GoalReview view={current} disabled={busy} propose={propose}/>}
             {!past && !inline.card && <DuplicateReview key={view.branch+view.rev} view={current} disabled={busy} propose={propose}/>}
           </>}
           {!atHead && mode!=='fork' && !review ? <button className="btn-ms btn-ms-primary" onClick={() => go(view.branch)}>返回分支最新版本</button>

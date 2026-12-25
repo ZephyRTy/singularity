@@ -11,11 +11,13 @@ import {Workspace,snapshot,type CreationWorld} from './workspace'
 import {collisions,prune,references,resolve} from './resolve'
 import {canonicalTypes,type Candidates} from './session'
 import {ideasFor,suggestIdeas} from './ideas'
+import {appendGoalLink,goalLinks} from './goal-links'
 import {matchName} from './matching'
 
 type Point=Cursor & {at:number}
 type Item={id:string,edit:AuthorEdit,group:string,selected:boolean,origin:string}
 type State=ReviewKey & {
+  skippedLinks?:string[]
   ideas:CreationIdea[]
   point:Point,target:Branch,thread:string,items:Item[],definitions:Definition[],choices:IdentityChoices
   notes:{text:string,items:string[]}[],prose:string,changes:string[]
@@ -292,8 +294,15 @@ export class ReviewService {
     else if(input.op==='resetIdentity')next.choices={}
     else if(input.op==='target')next.target=targetFor(view,input.target)
     else if(input.op==='select'){
+      const suggestions=this.ticket?.card.items.filter(i=>i.id.startsWith('goal-'))??[]
       check(Array.isArray(input.items) && input.items.length<=64 &&
-        input.items.every(i=>s.items.some(item=>item.id===i)),'E_SCOPE')
+        input.items.every(i=>s.items.some(item=>item.id===i)||suggestions.some(item=>item.id===i)),'E_SCOPE')
+      const skipped=new Set(s.skippedLinks)
+      for(const {id} of suggestions){
+        if(input.items.includes(id))skipped.delete(id)
+        else skipped.add(id)
+      }
+      next.skippedLinks=[...skipped]
       next.items.forEach(i=>i.selected=input.items.includes(i.id))
     }else if(input.op==='identify'){
       const question=this.ticket?.card.questions.find(q=>q.key===input.key)
@@ -364,6 +373,22 @@ export class ReviewService {
             if('value' in c && old!=null && old!==c.value)
               card.required.push({id:'overwrite-'+item.id,label:'覆盖原值 '+String(old)+' · '+labels(c)})
           }
+        }
+        // Compute after identity resolution. Keep local matches out of the model's amendment context.
+        const sources=new Map([...result.indexes].map(([from,index])=>[index,items[from]!]))
+        const omitted=s.items.filter(i=>!i.selected).map(i=>i.edit)
+        for(const link of goalLinks(view,action.draft,omitted)){
+          if(card.items.length>=64)break
+          const id='goal-'+sources.get(link.index)!.id
+          const selected=!s.skippedLinks?.includes(id)
+          card.items.push({id,selected,label:link.label,group:'目标关系（本机建议）'})
+          if(!selected)continue
+          inferred.push(action.draft.edits.length)
+          card.required.push({id,label:'确认推断 · '+link.label})
+          const c=link.edit.command
+          if(c.op==='assert' && 'target' in c && (!c.subject.startsWith('@') || !c.target.startsWith('@')))
+            card.required.push({id:'link-'+id,label:'涉及已有对象 · '+link.label})
+          appendGoalLink(action.draft,link)
         }
         const {world,rev,at}=s.point
         const past=at!==view.timeline!.clock

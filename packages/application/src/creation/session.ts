@@ -5,6 +5,7 @@ import { change, check, fields, id } from '../input'
 import { modelFor } from '../timeline'
 import {snapshot,type CreationWorld} from './workspace'
 import {CreationStore} from '../../../storage/src/creation'
+import {appendGoalLink,goalLinks} from './goal-links'
 import { prune, references, resolve } from './resolve'
 
 export type Candidates={action:AuthorAction,groups:string[],notes:{text:string,indexes:number[]}[]}
@@ -163,11 +164,13 @@ export class CreationSession {
     check(edits.every(e=>references(e.command).every(r=>!r.startsWith('@')||refs.has(r))),'E_DEPENDENCY')
     const assumptions=notes.length?notes.filter(n=>n.indexes.every(i=>selected.has(i))).map(n=>n.text):
       edits.length===action.draft.edits.length?action.draft.assumptions:[]
-    return this.bind(view,{...action,draft:prune({...action.draft,edits,assumptions})},origin)
+    const omitted=action.draft.edits.filter((_,i)=>!selected.has(i))
+    return this.bind(view,{...action,draft:prune({...action.draft,edits,assumptions})},origin,false,omitted)
   }
-  bind(view:WorldView,action:AuthorAction,origin?:SourceOptions['origin'],auto=false):BoundDraft{
+  bind(view:WorldView,action:AuthorAction,origin?:SourceOptions['origin'],auto=false,omitted:AuthorAction['draft']['edits']=[]):BoundDraft{
     const {world,branch,rev,tick:at}=view
     const draft=prune(canonicalTypes(view,action).draft)
+    if(!auto)for(const link of goalLinks(view,draft,omitted))appendGoalLink(draft,link)
     const text=origin?'【'+origin+'】\n'+[...new Set(draft.edits.flatMap(e=>e.evidence.map(v=>v.quote)))].join('\n'):action.text
     check(text.length<=8192,'E_SIZE')
     const bound={...action,text,draft}

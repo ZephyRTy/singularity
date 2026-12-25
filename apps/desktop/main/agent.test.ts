@@ -879,3 +879,47 @@ it('plans from the personal menu only and spends no model requests on unauthoriz
   expect(last.minds.east?.beliefs.申请?.value).toBe('本次补给延期')
   expect(spy).toHaveBeenCalledTimes(1)
 })
+
+it('offers a local intent edge for a rebel goal, including reuse of the same manuscript without resending it',async()=>{
+  const {api,world}=open()
+  const v=world.create({template:'council',name:'王室与议会'})
+  const connection=await api.connect({...options,remember:false})
+  if(connection.kind!=='api')throw Error('missing connection')
+  const point={world:v.world,branch:v.branch,rev:v.rev,at:v.tick}
+  const request={...point,connection:connection.id,model:connection.model,thread:randomUUID(),
+    text:'补充一个叛军组织',includeEntities:false,intent:'auto' as const}
+  const text='断冠会是暗中活动的叛军组织，目标是推翻王室。'
+  const goal={op:'assert',subject:'@r',predicate:'goal',holder:null,value:'推翻王室'}
+  const calls=mockResponses([{kind:'creation',text,groups:[{
+    group:'组织',definitions:[{kind:'string',key:'goal',label:'目标',subject:'body'}],
+    edits:[{op:'create',ref:'@r',type:'body',name:'断冠会'},goal]
+      .map(command=>({command,basis:'stated',evidence:[{messageId:'manuscript',quote:text}]}))
+  }]},{kind:'amend',text:'改为保护议会。',changes:[{op:'replace',item:'i1',edit:{
+    command:{...goal,value:'保护议会'},basis:'stated',evidence:[{messageId:'source',quote:'保护议会'}]
+  }}]}])
+  const reply=await api.compose({...request,reviewTarget:'trial'})
+  if(reply.kind!=='answer'||!reply.sourceRef||!reply.review)throw Error('missing review')
+  const draft=await api.selectSource({...point,sourceRef:reply.sourceRef,selected:[0,1]})
+  expect(draft.draft.edits[2]).toMatchObject({basis:'inferred',command:{subject:'@r',target:'court'}})
+  const selected=reply.review.items.map(i=>i.id)
+  const card=(await api.updateReview({...reviewKey(reply.review),op:'select',items:selected}))!
+  expect(calls).toHaveLength(1)
+  expect(card.required.map(i=>i.label)).toContain('确认推断 · 断冠会 → 意图推翻 → 王室')
+  expect(card.proposal?.next.links).toHaveLength(v.links.length+1)
+  const without=(await api.updateReview({...reviewKey(card),op:'select',items:selected}))!
+  expect(without.proposal?.next.links).toEqual(v.links)
+  expect(without.action?.draft.definitions?.map(d=>d.key)).toEqual(['goal'])
+  const restored=(await api.updateReview({...reviewKey(without),op:'select',items:without.items.map(i=>i.id)}))!
+  await api.displayed(displayKey(restored))
+  await expect(api.approveReview({...approve(restored),confirmed:[]})).rejects.toThrow('E_CONFIRM')
+  const changed=(await api.compose({...request,text:'目标改为保护议会',amend:reviewKey(restored)})).review!
+  expect(JSON.stringify(calls[1]!.pending)).not.toContain('court')
+  expect(changed.required.map(i=>i.label)).toContain('确认推断 · 断冠会 → 意图保护 → 议会')
+  await api.displayed(displayKey(changed))
+  const result=await api.approveReview(approve(changed))
+  const rebel=result.nodes.find(n=>n.name==='断冠会')!
+  expect(rebel.values.goal).toBe('保护议会')
+  expect(result.links.filter(l=>l.from===rebel.id)).toEqual([expect.objectContaining({to:'house'})])
+  expect(result.events).toEqual(v.events)
+  expect(world.read({world:v.world,branch:'canon'}).rev).toBe(v.rev)
+})

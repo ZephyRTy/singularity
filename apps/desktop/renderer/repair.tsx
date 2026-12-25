@@ -1,9 +1,30 @@
-import {useEffect,useState} from 'react'
-import type {Branch,RepairAction,RepairReport,WorldView} from '@singularity/contracts'
+import {appendGoalLink,goalLinks} from '../../../packages/application/src/creation/goal-links'
+import {useEffect,useMemo,useState} from 'react'
+import type {AuthorAction,Branch,RepairAction,RepairReport,WorldView} from '@singularity/contracts'
 import {viewTemplate} from '../../../packages/templates/src'
 import {branchTitle,dateLabel} from './timeline'
 
 type Props={view:WorldView,disabled:boolean,propose:(action:RepairAction,target:Branch)=>void}
+export function GoalReview({view,disabled,propose}:Omit<Props,'propose'> & {propose:(action:AuthorAction,target:Branch)=>void}){
+  const links=useMemo(()=>goalLinks(view),[view])
+  if(!links.length)return null
+  function preview(link:typeof links[number]){
+    const action:AuthorAction={kind:'author',text:'【已有目标】'+link.edit.evidence[0]!.quote,
+      draft:{kind:'draft',edits:[],assumptions:[]}}
+    appendGoalLink(action.draft,link)
+    propose(action,view.branch)
+  }
+  return <details className="conversation-review" open>
+    <summary>建议补充关系 · {links.length}</summary>
+    {links.map((link,i)=><div key={i} className="candidate-group">
+      <span>{link.label}</span>
+      <div className="flex-between">
+        <span className="model-note">依据已有目标「{link.edit.evidence[0]!.quote}」</span>
+        <button className="btn-ms btn-ms-ghost" disabled={disabled} onClick={()=>preview(link)}>预览补连</button>
+      </div>
+    </div>)}
+  </details>
+}
 export function DuplicateReview(props:Props){
   const {view}=props
   const names=new Map<string,WorldView['nodes']>()
